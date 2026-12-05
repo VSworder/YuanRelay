@@ -1,0 +1,133 @@
+{
+  "replyLimit": 4000,
+  "autoFileThreshold": 3200,
+  "defaultHarness": "cc",
+  "runTimeoutMs": 1800000,
+  "maxQueue": 3,
+  "autoUnbindMs": 180000,
+  "cc": {
+    "enabled": true,
+    "command": "claude",
+    "commandArgs": [],
+    "projectsDir": "%USERPROFILE%\\.claude\\projects",
+    "permissionMode": "acceptEdits",
+    "allowedTools": [
+      "WebSearch",
+      "WebFetch",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "disallowedTools": [
+      "Bash(rm:*)",
+      "Bash(rmdir:*)",
+      "Bash(git push:*)",
+      "Bash(git reset:*)",
+      "Bash(git clean:*)",
+      "PowerShell(Remove-Item:*)",
+      "PowerShell(rm:*)",
+      "PowerShell(rmdir:*)"
+    ],
+    "defaultCwd": "%USERPROFILE%\\Desktop",
+    "extraArgs": []
+  },
+  "dsh": {
+    "enabled": false,
+    "binJs": "",
+    "sessionsDir": "%DSH_HOME%\\sessions",
+    "profile": "headless",
+    "transport": "acp",
+    "acpProfile": "acp",
+    "acpPermission": "deny",
+    "defaultCwd": "%USERPROFILE%\\Desktop",
+    "registerInWorkspace": true,
+    "extraArgs": []
+  },
+  "agy": {
+    "enabled": false,
+    "command": "agy",
+    "includeDesktop": true,
+    "defaultCwd": "%USERPROFILE%\\Desktop",
+    "extraArgs": ["--print-timeout", "30m"]
+  },
+  "codex": {
+    "enabled": false,
+    "command": "codex",
+    "commandArgs": [],
+    "codexHome": "%USERPROFILE%\\.codex",
+    "sessionsDir": "%USERPROFILE%\\.codex\\sessions",
+    "sandboxMode": "workspace-write",
+    "approvalPolicy": "never",
+    "model": "",
+    "defaultCwd": "%USERPROFILE%\\Desktop",
+    "extraArgs": []
+  },
+  "opencode": {
+    "enabled": false,
+    "command": "opencode",
+    "commandArgs": [],
+    "dbPath": "%USERPROFILE%\\.local\\share\\opencode\\opencode.db",
+    "model": "",
+    "agent": "",
+    "defaultCwd": "%USERPROFILE%\\Desktop",
+    "extraArgs": []
+  },
+  "onebot": {
+    "enabled": true,
+    "url": "ws://127.0.0.1:3001",
+    "accessToken": "REPLACE_ME",
+    "allowUsers": ["YOUR_QQ_NUMBER"],
+    "allowGroups": [],
+    "heartbeatMs": 45000
+  },
+  "telegram": {
+    "enabled": false,
+    "botToken": "",
+    "apiBase": "https://api.telegram.org",
+    "allowUsers": [],
+    "allowGroups": [],
+    "pollTimeoutSec": 30,
+    "textChunkMax": 3800
+  },
+  "discord": {
+    "enabled": false,
+    "botToken": "",
+    "gatewayUrl": "wss://gateway.discord.gg/?v=10&encoding=json",
+    "apiBase": "https://discord.com/api/v10",
+    "allowUsers": [],
+    "allowChannels": [],
+    "textChunkMax": 1850
+  },
+  "feishu": {
+    "enabled": false,
+    "appId": "",
+    "appSecret": "",
+    "domain": "feishu",
+    "allowUsers": [],
+    "allowGroups": [],
+    "textChunkMax": 3500
+  },
+  "dispatch": {
+    "enabled": true,
+    "harness": "cc",
+    "model": "",
+    "agyMode": "",
+    "effort": "medium",
+    "isolateCc": true,
+    "controlPort": 3101,
+    "dailyEnabled": true,
+    "dailyAt": "22:30",
+    "tidyEnabled": true,
+    "tidyDay": 0,
+    "tidyAt": "21:00",
+    "transferConfirmMs": 120000,
+    "handoffDirectLimit": 12000,
+    "handoffHotTurns": 8,
+    "handoffDeltaLimit": 8000,
+    "allowedRoots": []
+  },
+  "balance": {
+    "enabled": true,
+    "lowThreshold": 20
+  }
+}

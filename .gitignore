@@ -1,0 +1,21 @@
+# 运行时数据（含 token、个人记忆、人设 persona.md、日志）
+data/
+workspaces/
+dispatch/.agents/
+dispatch/.relay-inbox/
+dispatch/.relay-outbox/
+dispatch/kaomoji.md
+
+# 本机配置（含 accessToken / API 相关路径）
+config.json
+
+# 随 release 打包的运行时与临时构建产物，不进仓库
+node.exe
+YuanRelay.exe
+releases/
+tools/tray/avatar.jpg
+tools/tray/app.ico
+
+*.log
+*.bak
+*.tmp.exe

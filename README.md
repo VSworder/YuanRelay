@@ -1,0 +1,135 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="YuanRelay Logo" width="112" height="112" />
+</p>
+
+<h1 align="center">YuanRelay</h1>
+
+<p align="center">
+  <b>中文</b> | <a href="README_EN.md">English</a>
+</p>
+
+<p align="center">
+  <strong>Windows 零依赖多通道本地 AI CLI 远程接线台</strong><br/>
+  把手机上的 <b>飞书 / Discord / QQ（OneBot）/ Telegram（Beta）</b> 消息，零公网 IP、零第三方依赖地路由到本机 <b>5 大 AI CLI</b> 的任意已有会话。
+</p>
+
+> 零第三方 npm/NuGet 依赖：Relay 纯 Node.js 标准库实现（含手写飞书 Protobuf 长连接帧编解码），启动器由 Windows 内置 `.NET Framework 4.x` 编译，只随发行包附带 `node.exe` 与 `YuanRelay.exe`，不捆绑任何第三方 CLI 或协议端。
+
+---
+
+## 核心特性
+
+- **四通道免公网 IP 共存（可任选单开或多开）**：
+  - **飞书 / Lark**（官方 WebSocket 长连接，国内直连、免代理、零封号风险）；
+  - **Discord**（Gateway v10 长连接 + 代码块围栏感知分段）；
+  - **QQ（OneBot v11）**（原生支持 NapCat 无黑窗静默托管、SnowLuma 与自定义 WS；若仅用飞书 / Discord / Telegram，完全无需装 QQ 或 NapCat）；
+  - **Telegram（Beta）**（`getUpdates` 长轮询，30 秒建 Bot；已通过全套协议 Mock 回归，欢迎 Telegram 用户反馈真机体验）。
+- **五家引擎统一路由**：同时管理 **Claude Code (`cc`)**、**DeepSeek Harness (`dsh` / ACP)**、**Antigravity CLI (`agy`)**、**Codex CLI (`codex`)**、**OpenCode (`opencode` / `oc`)**，五家均已真机验证，出门在外可直接续接电脑上已有的工作会话。
+- **双模式可选**：
+  - **自然语言前台总台模式**（默认开启，可选 `cc` 或 `agy` 驱动）：自然语言拉表/搜会话、绑定/解绑、跨会话转述（自动带前情提要与精简操作轨迹 + 二次确认卡片）、按关键词翻旧账、截屏（整屏或指定窗口）、双向收发文件与生图回传、本子记忆与定时提醒。
+  - **纯 `/` 指令模式**（启动器一键关闭前台）：零额外模型开销，直接用确定性 `/` 指令高速切换会话（仍保留 DeepSeek 低余额提醒）。
+- **WPF 单 EXE 托盘启动器（`YuanRelay.exe`）**：
+  - 深灰机械 / 极简浅灰双主题、机械构成 `YR` 矢量图标与四色托盘状态灯；
+  - 打开即做定点本地依赖自检（不自动乱起服务、不做全盘扫描）；
+  - 统一多通道配置与 OneBot v11 WebSocket 托管（原生支持 NapCat 无黑窗静默托管、3 选 1 登录策略、3 选 1 WebUI 弹出与实时控制台日志）。
+- **三层解耦的章程与人设**：
+  - `dispatch/charter.md`：纯功能规范、19 个 MCP 工具规则、回执四字段铁律与安全红线（默认中性克制、无颜文字，随版本统一升级）；
+  - `data/persona.md`（可选，用户手建）：自定义称呼、语气与风格偏好，不被版本升级覆盖（参考 [dispatch/persona.example.md](dispatch/persona.example.md)）；
+  - `data/profile.md` + `data/memory.json`：只读个人背景资料 + 待办/偏好/在做记事本。
+
+---
+
+## 快速上手
+
+1. 解压发行包到任意目录（支持中文路径）。
+2. 确保本机已安装至少一个受支持的 CLI（[Claude Code](https://code.claude.com) / DSH / Antigravity `agy` / Codex CLI / OpenCode），并准备好任一消息通道（**飞书自建应用 / Discord Bot / QQ OneBot 协议端 / Telegram Bot**，四选一或多选）。
+3. **推荐使用图形启动器**：双击 **`YuanRelay.exe`**
+   - 在「依赖自检」与「协议端设置」配置你要启用的通道（QQ OneBot / 飞书 / Discord / Telegram）与白名单（首次不知自己 ID 可先留空白名单给 Bot 发一句话，从日志直接复制）；
+   - 按需开启或关闭「启用自然语言前台总台」；
+   - 自检通过后点击 **「一键启动」** 即可（也可直接在托盘控制与查看日志）。
+4. **命令行方式（可选）**：运行 `setup.bat` 初始化配置后运行 `start.bat`。
+
+---
+
+## 常用 `/` 指令
+
+斜杠指令为确定性快路径（不经前台模型，零延迟）：
+
+| 指令 | 说明 |
+|---|---|
+| `/h` | 查看五家引擎会话总数 |
+| `/h cc` / `/h dsh` / `/h agy` / `/h codex` / `/h opencode` | 查看该引擎最近会话列表（加 `all` 看全部；别名 `/h oc`） |
+| `/u 3` | 绑定第 3 条会话；之后直接发文字即直达该会话 |
+| `/u 0` / `/home` | 解绑回到前台总台（纯指令模式下仅解绑；兼容旧别名 `/yxj`） |
+| `/new [harness] [工作区]` | 在指定工作区新开会话 |
+| `/fork` / `/stopbg` | CC 会话在电脑后台跑着时用副本继续或停掉后台 |
+| `/s` / `/stop` | 查看状态（含运行操作进度与本机健康快照） / 停掉正在运行的一轮 |
+| `/engine [cc\|agy\|on\|off]` | 手机端查看或热切前台引擎 / 纯指令模式（无需重启） |
+| `/model [模型\|default]` / `/effort [low\|medium\|high\|default]` | 按当前绑定会话临时切换模型或推理强度（不改本机全局配置；别名 `/模型`、`/强度`） |
+| `/handoff [clear\|unlink]`（`/交接`） | 导出/查看桌面双生同步状态，`clear` 手动清规则（桌面读完后也会自动清理），`unlink` 解除配对 |
+| `/last` / `/last file` | 重发上一轮超长输出 / 以文件发送全文 |
+| `/clean` / `/id` / `/余额` | 清空附件暂存区 / 查看完整 id 与 cwd / 查 DeepSeek 余额 |
+| `/本子` / `/换页` | 查看前台记忆 / 给当前前台引擎换一页新会话（本子不丢） |
+
+---
+
+## 桌面端与 CLI 会话互通 & 分支接力
+
+不同 AI 引擎的桌面端与 CLI 存储策略有所差异：
+
+| 引擎 | 桌面端与 CLI 互通方式 | YuanRelay 推荐用法 |
+|---|---|---|
+| **Claude Code (`cc`)** | CLI、VS Code 插件与 **Claude Desktop Code（Local 模式）** 共用 `projects/*.jsonl`（自动兼容自定义 `CLAUDE_CONFIG_DIR` 与 `~/.claude` 双目录合并及桌面标题识别；Chat 模式在云端独立） | 直接 `/u` 续接；后台在跑或桌面端正打开时推荐 `/fork` 或分支接力 |
+| **DeepSeek Harness (`dsh`)** | 共用 `~/.dsh/sessions/`，ACP 模式可直接续接并写回桌面分组 | 直接 `/u` 续接或 `/new dsh` 新建 |
+| **Antigravity (`agy`)** | 桌面版（`~/.gemini/antigravity/`）与 CLI（`~/.gemini/antigravity-cli/`）官方分库隔离 | `/h agy` 只读列出桌面版会话（`[桌面版·只读]`），禁止直接写回防损坏；用**分支接力**无缝续接 |
+| **Codex CLI (`codex`)** | CLI 与桌面端共用 `~/.codex/sessions/**/rollout-*.jsonl`（受 `CODEX_HOME` 控制） | 直接 `/h codex`、`/u` 续接或 `/new codex` 新建；默认采用保守 `workspace-write` 沙箱，支持文件收发与分支接力 |
+| **OpenCode (`opencode`)** | CLI 与桌面端共用无锁只读 `opencode.db`（受 `XDG_DATA_HOME` 控制） | 直接 `/h opencode`（别名 `/h oc`）、`/u` 续接或 `/new opencode` 新建；支持内置免费模型与自定义 provider |
+
+> **关于 Telegram 通道（Beta）的说明与反馈邀请**：Telegram 适配器已按官方 Bot API 规范实现 `getUpdates` 长轮询、`/cmd@bot` 剥离、代码块围栏分段与双向图片/文件收发并通过全套本地 Mock 回归；受限于开发机手机号验证码限制暂未进行真机实测，因此标为 **Beta**（默认关闭）。如果你手头有可用的 Telegram Bot 并实际启用了它，非常欢迎提 Issue 反馈真实使用体验或遇到的边界问题，帮助我们把它打磨成正式稳定版！
+
+### Antigravity 桌面版 1 对 1 同向持久兄弟 & 双向增量同步
+1. **首次出门建兄弟**：在聊天里发 `/h agy` 找到标有 `[桌面版·只读]` 的桌面版会话，对前台说「把这条桌面版会话接力开一条新 `agy`（或 `cc`）会话继续干活」。后端自动通过零锁只读 SQLite 获取官方精准工作区并登记 1 对 1 同向持久兄弟（`data/handoffs/index.json`）。
+2. **原装摘要优先 + 无盲区打包**：清洗后 ≤ 12,000 字**全量无损直灌**；超长会话优先从 `CHECKPOINT` / `transcript_full.jsonl` 无截断复用官方原装 `/compact` 摘要（0 模型调用、0 中段盲区），无官方摘要时采用分段滚动压缩 + 最近 4 轮原文保真，同时写出完整归档至 `data/handoffs/<shortId>-full.md`。
+3. **外出 → 回家零命令感知（阅后自动清理）**：兄弟会话每轮完成都会静默刷新 `<精准工作区>/.agents/rules/projectyuan-remote-handoff.md`（带 `trigger: always_on` 与防自回环声明，严格 ≤ 12 KB）并幂等加入 `.git/info/exclude`（**不改 `.gitignore`，`git status` 零脏改动**），桌面版原会话无需重开即可直接热加载；待桌面原会话完成新一轮读取后，YuanRelay 会自动清理该规则文件与 exclude 残留，避免后续轮次重复占用上下文。
+4. **在家 → 再出门增量同步**：回家在桌面端继续工作后再出门，直接续接或重新绑定同一条老兄弟即可——YuanRelay 自动按防漂移水位线只抓取桌面端新增对话前置注入（≤ 8,000 字原样直灌，无新增则 0 字节开销，执行失败绝不推进水位线），不再每次出门堆积碎片会话；跨工作区显式派生则作为独立一次性分支，绝不覆盖同向配对。
+5. **随时导出、清理与解绑**：发 `/handoff`（`/交接`）查看配对与手动导出；`/handoff clear`（`/交接 清除`）一键清净规则文件、变空的 `.agents` 目录与 `.git/info/exclude` 条目；`/handoff unlink` 仅解除兄弟配对（不删任何会话）。
+
+---
+
+## 自定义前台人设与风格
+
+发行版默认使用清爽、中性、克制的通用章程 [dispatch/charter.md](dispatch/charter.md)。
+
+如果你想给前台定制称呼、语气或说话习惯：
+1. 在启动器总览页直接点击 **「编辑人设 (persona.md)」**（首次自动从 [dispatch/persona.example.md](dispatch/persona.example.md) 复制模板）或 **「编辑档案 (profile.md)」**；也可手动将模板复制为 `data/persona.md`；
+2. 按你的偏好编辑并保存，下一轮对话自动生效（无需重启）；
+3. `data/` 目录位于 `.gitignore` 且被系统列为只读/敏感文件，**升级 YuanRelay 不会覆盖你的自定义人设，模型也无法改写或外发它**。
+
+---
+
+## 安全默认与风险提示
+
+- **单人私聊白名单**：仅各通道 `allowUsers` 中的用户 ID 可触发；`agy` 前台与业务会话强制拦截所有四通道群聊。
+- **最小权限边界**：
+  - 前台仅允许只读/联网与 `relay_*` MCP 工具，禁用一切通用写盘工具；
+  - `cc` 前台默认通过 `--system-prompt` + `--setting-sources local` 隔离全局编码提示词与用户级 `CLAUDE.md`，不改动你的全局 `settings.json`；
+  - `agy` 前台通过工作区外临时 `--settings` 仅放行 `relay` MCP，不修改全局配置、不开启 `--dangerously-skip-permissions`；
+  - 跨会话转述与发送白名单工作区现成文件均须用户回复确认卡片后执行；敏感配置/密钥、`persona.md`、`profile.md`、`charter.md` 均硬拦截（403）。
+- **使用风险**：
+  - OneBot 协议端（NapCat / SnowLuma 等）属于第三方 QQ 接入方案，**存在封号风险**，建议使用小号或优先使用飞书 / Discord 官方 Bot；
+  - 请勿在 `data/memory.json`、`data/profile.md` 或 `data/persona.md` 中存放密码、密钥或 Token。
+
+---
+
+## 演进路线（Roadmap）
+
+- **v1.0（当前）**：五引擎（`cc` / `dsh` / `agy` / `codex` / `opencode`）× 四通道（飞书 / Discord / QQ OneBot / Telegram Beta）单人远程接线台 + Antigravity 桌面版双向增量同步 + WPF 单 EXE 托盘启动器。
+- **v1.2+（规划中）**：群组轻量 ChatOps / 服务器监控机器人模式（群内只读状态查询对全员开放、运维指令仅限白名单管理员触发、阈值告警推送与审计日志）。
+
+---
+
+## 许可
+
+- 本仓库代码与 `dispatch/charter.md`：MIT（见 [LICENSE](LICENSE)）
+- 随发行包附带的 `node.exe`：Node.js MIT 及捆绑组件许可（见 [third-party/node-LICENSE](third-party/node-LICENSE)）
+- 如需自行重编启动器：运行 `powershell -ExecutionPolicy Bypass -File tools\tray\build.ps1`（需 Windows 自带 `.NET Framework 4.x`，零额外 SDK）。
