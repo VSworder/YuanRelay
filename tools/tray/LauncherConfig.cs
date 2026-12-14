@@ -140,6 +140,7 @@ namespace ProjectYuanTray
 
         public bool BalanceEnabled { get; set; }
         public string BalanceSettingsPath { get; set; }
+        public string BalanceEndpoint { get; set; }
 
         public RelayConfigSnapshot()
         {
@@ -496,6 +497,7 @@ namespace ProjectYuanTray
                 {
                     snap.BalanceEnabled = JsonUtil.GetBool(bal, "enabled", true);
                     snap.BalanceSettingsPath = JsonUtil.GetString(bal, "settingsPath", "");
+                    snap.BalanceEndpoint = JsonUtil.GetString(bal, "endpoint", null);
                 }
                 else
                 {

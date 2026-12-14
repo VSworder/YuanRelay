@@ -2,11 +2,11 @@
 .SYNOPSIS
   Build, audit, and package a clean YuanRelay Windows release archive (.zip + .sha256).
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -Version v1.0.0
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -Version v1.0.1
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = 'v1.0.0',
+  [string]$Version = 'v1.0.1',
   [string]$OutDir = '',
   [switch]$SkipBuild,
   [switch]$ExcludeNode
@@ -90,6 +90,8 @@ try {
   $required = @(
     'YuanRelay.exe',
     'README.md',
+    'README_EN.md',
+    'src\i18n.js',
     'LICENSE',
     'config.example.json',
     'assets\logo.svg',
@@ -137,6 +139,8 @@ try {
     # Skip package.ps1 itself because it contains the regex literals above
     if ($f.Name -eq 'package.ps1') { continue }
     $raw = [System.IO.File]::ReadAllText($f.FullName)
+    # Also check backslashes escaped in JavaScript, JSON and C# strings.
+    $raw = $raw.Replace('\\', '\').Replace('/', '\')
     foreach ($rx in $leakRegexes) {
       if ([System.Text.RegularExpressions.Regex]::IsMatch($raw, $rx, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
         $leaks += "$($f.FullName) matched /$rx/"

@@ -95,7 +95,15 @@ namespace ProjectYuanTray
                         var store = new LauncherStore(rootDir);
                         var win = new MainWindow(store, wakeEvent, autoStartLaunch);
                         app.MainWindow = win;
-                        app.Run(win);
+                        if (autoStartLaunch)
+                        {
+                            win.InitializeForBackgroundStart();
+                            app.Run();
+                        }
+                        else
+                        {
+                            app.Run(win);
+                        }
                     }
                 }
             }

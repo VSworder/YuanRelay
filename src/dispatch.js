@@ -1,4 +1,5 @@
-// 前台（渊星笺）的会话状态与启动配置。支持 cc 与 agy 两种前台引擎。
+// 前台会话状态与启动配置。支持 cc 与 agy 两种前台引擎。
+import { tr, isEnglish } from './i18n.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -186,7 +187,7 @@ export function buildSelfMeta(cfg) {
   let model = '';
   let providerHost = '';
   if (hid === 'agy') {
-    model = String(d.model || '').trim() || '(agy CLI 默认模型)';
+    model = String(d.model || '').trim() || tr('agyDefault');
     providerHost = 'antigravity-cli';
   } else {
     if (d.ccModel && String(d.ccModel).trim()) {
@@ -205,12 +206,12 @@ export function buildSelfMeta(cfg) {
         }
       } catch {}
     }
-    if (!model) model = '(cc 默认模型)';
+    if (!model) model = tr('ccDefault');
     if (!providerHost) providerHost = 'anthropic';
   }
   const effort =
     hid === 'agy'
-      ? String(d.agyEffort || '').trim() || '模型内置'
+      ? String(d.agyEffort || '').trim() || tr('builtinEffort')
       : String(d.effort || 'medium').toLowerCase();
   const workspaces = Array.isArray(d.allowedRoots)
     ? d.allowedRoots.filter(Boolean).map((r) => path.basename(String(r).replace(/[\\/]+$/, '')) || String(r))
@@ -267,7 +268,10 @@ function buildDynamicMeta(cfg, peerId, extra = '') {
     gap += `【节奏】最近 60 秒来了 ${recent.length} 条，平均 ${avg} 字\n`;
   }
   const channelLabel = describeChannel(peerId);
-  return `【现在】${stamp} · 来源通道=${channelLabel}\n${selfLine}${mem}${gap}${extra}`;
+  const languageHint = isEnglish()
+    ? '【界面语言】English。默认使用英文回复和提醒，遵循用户明确的语言要求。确认与取消用 confirm / cancel。\n'
+    : '';
+  return `${languageHint}【现在】${stamp} · 来源通道=${channelLabel}\n${selfLine}${mem}${gap}${extra}`;
 }
 
 /** 拼出前台会话的运行配置：cc 走 --system-prompt + 隔离参数 + --mcp-config；agy 走工作区插件 + 动态上下文 */
@@ -397,12 +401,20 @@ export function dispatcherCfg(cfg, peerId, extra = '') {
   };
 }
 
-/** 取一次“最近转述”回执，注入前台下一轮的用户消息开头；只给一次 */
+const TRANSFER_NOTE_TTL_MS = 30 * 60 * 1000;
+
+/** 取一次“最近转述”回执，注入前台下一轮的用户消息开头；只给一次，超过 30 分钟自动静默过期 */
 export function takeTransferNote(peerId) {
   const p = peer(peerId);
   const lt = p.lastTransfer;
   if (!lt || lt.notified || lt.status === 'pending' || lt.status === 'running') return '';
-  const tt = new Date(lt.finishedAt || lt.at || Date.now());
+  const ts = Number(lt.finishedAt || lt.at || 0);
+  if (ts > 0 && Date.now() - ts > TRANSFER_NOTE_TTL_MS) {
+    lt.notified = true;
+    saveState();
+    return '';
+  }
+  const tt = new Date(ts || Date.now());
   const pad2 = (n) => String(n).padStart(2, '0');
   const time = `${pad2(tt.getHours())}:${pad2(tt.getMinutes())}`;
   const from = lt.from ? `${lt.from.harness} · ${lt.from.title || lt.from.id}` : '?';

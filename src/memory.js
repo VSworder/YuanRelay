@@ -1,4 +1,4 @@
-// 渊星笺的本子：偏好 / 在做 / 待办（memory.json）+ 关于你（profile.md）。
+// 前台本子：偏好 / 在做 / 待办（memory.json）+ 关于你（profile.md）。
 // 写盘一律原子（tmp + rename，旧文件留 .bak）；读坏时先把坏文件改名留档，绝不拿空覆盖。
 import fs from 'node:fs';
 import path from 'node:path';

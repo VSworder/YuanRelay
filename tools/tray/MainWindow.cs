@@ -72,6 +72,8 @@ namespace ProjectYuanTray
         private CheckBox _chkAutoStartServices;
         private readonly bool _autoStartLaunch;
         private bool _autoStartTriggered;
+        private bool _startupInitialized;
+        private bool _wndHookAttached;
 
         private Border _dirtyBanner;
         private Dictionary<string, UIElement> _tabViews = new Dictionary<string, UIElement>();
@@ -218,31 +220,48 @@ namespace ProjectYuanTray
             StartWakeListener();
 
             this.SourceInitialized += OnSourceInitialized;
-            this.Loaded += async (s, e) =>
-            {
-                _pm.SetPreventSleep(_settings.PreventSleep);
-                if (_autoStartLaunch)
-                {
-                    this.ShowInTaskbar = false;
-                    this.Hide();
-                }
-                await RunSelfCheckAsync();
-                await PollLiveStatusAsync();
-                _pollTimer.Start();
-                RefreshAgyModelsBackground();
-
-                if (!_autoStartTriggered && _settings.AutoStartServices)
-                {
-                    _autoStartTriggered = true;
-                    bool alreadyUp = (_lastHealth != null && _lastHealth.Reachable && _lastHealth.Ok);
-                    if (!alreadyUp && _lastReport != null && _lastReport.CanStartAll)
-                    {
-                        SetStatus(I18n.T("已触发自动一键启动服务…", "Auto-starting services..."));
-                        await StartAllAsync();
-                    }
-                }
-            };
+            this.Loaded += async (s, e) => await RunStartupSequenceAsync();
             this.Closing += OnWindowClosing;
+        }
+
+        public void InitializeForBackgroundStart()
+        {
+            this.ShowInTaskbar = false;
+            IntPtr hwnd = new WindowInteropHelper(this).EnsureHandle();
+            if (!_wndHookAttached)
+            {
+                HwndSource src = HwndSource.FromHwnd(hwnd);
+                if (src != null)
+                {
+                    src.AddHook(WndProcHook);
+                    _wndHookAttached = true;
+                }
+            }
+            InitNativeTray("BackgroundStart");
+            Dispatcher.BeginInvoke(new Action(async () => await RunStartupSequenceAsync()), DispatcherPriority.Background);
+        }
+
+        private async Task RunStartupSequenceAsync()
+        {
+            if (_startupInitialized) return;
+            _startupInitialized = true;
+
+            _pm.SetPreventSleep(_settings.PreventSleep);
+            await RunSelfCheckAsync();
+            await PollLiveStatusAsync();
+            _pollTimer.Start();
+            RefreshAgyModelsBackground();
+
+            if (!_autoStartTriggered && _settings.AutoStartServices)
+            {
+                _autoStartTriggered = true;
+                bool alreadyUp = (_lastHealth != null && _lastHealth.Reachable && _lastHealth.Ok);
+                if (!alreadyUp && _lastReport != null && _lastReport.CanStartAll)
+                {
+                    SetStatus(I18n.T("已触发自动一键启动服务…", "Auto-starting services..."));
+                    await StartAllAsync();
+                }
+            }
         }
 
         private void ConfigureWindowChrome()
@@ -271,12 +290,19 @@ namespace ProjectYuanTray
         private void OnSourceInitialized(object sender, EventArgs e)
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            HwndSource src = HwndSource.FromHwnd(hwnd);
-            if (src != null)
+            if (!_wndHookAttached)
             {
-                src.AddHook(WndProcHook);
+                HwndSource src = HwndSource.FromHwnd(hwnd);
+                if (src != null)
+                {
+                    src.AddHook(WndProcHook);
+                    _wndHookAttached = true;
+                }
             }
-            InitNativeTray("SourceInitialized");
+            if (_trayIcon == null || !_trayIcon.IsAdded)
+            {
+                InitNativeTray("SourceInitialized");
+            }
         }
 
         private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

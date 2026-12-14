@@ -19,6 +19,7 @@ export const DEFAULT_WORKSPACE = path.join(ROOT, 'workspaces', 'default');
 const HOME = os.homedir();
 const CC_HOME = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude');
 const DSH_HOME = process.env.DSH_HOME || path.join(HOME, '.dsh');
+export const DSH_WORKSPACE_PATH = path.join(DSH_HOME, 'storages', 'workspace.json');
 const CODEX_HOME = process.env.CODEX_HOME || path.join(HOME, '.codex');
 const OPENCODE_DATA = process.env.XDG_DATA_HOME
   ? path.join(process.env.XDG_DATA_HOME, 'opencode')

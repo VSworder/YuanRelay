@@ -3,8 +3,7 @@
 // 不登记的话会话会出现在 UI 的「未分组」里。
 // ⚠ 桌面版运行时会同时写这个文件，登记前请先关掉桌面版。
 import fs from 'node:fs';
-
-const WS_PATH = 'D:\\DSH-home\\storages\\workspace.json';
+import { DSH_WORKSPACE_PATH as WS_PATH } from './config.js';
 
 const norm = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
 

@@ -1,4 +1,5 @@
 // 小工具：时间、截断、路径、ANSI。
+import { tr } from './i18n.js';
 
 export function stripAnsi(s) {
   return String(s ?? '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
@@ -7,7 +8,7 @@ export function stripAnsi(s) {
 export function truncate(s, n) {
   s = String(s ?? '');
   if (s.length <= n) return s;
-  return s.slice(0, n) + `\n…（已截断，共 ${s.length} 字）`;
+  return s.slice(0, n) + tr('truncated', { count: s.length });
 }
 
 /** 毫秒时间戳 -> "11-29 15:26"（当年省略年份） */

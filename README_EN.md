@@ -20,10 +20,10 @@
 ## Key Features
 
 - **4 Channels Simultaneously, Zero Public IP**:
-  - **Feishu / Lark**: Official WebSocket long connection — direct, no proxy needed, zero ban risk.
+  - **Feishu / Lark**: Connect directly over the official WebSocket interface.
   - **Discord**: Gateway v10 WebSocket + code-fence-aware chunking.
   - **QQ (OneBot v11)**: Built-in silent NapCat management, SnowLuma, and custom OneBot WS (optional — skip QQ/NapCat completely if using Feishu, Discord, or Telegram).
-  - **Telegram (Beta)**: `getUpdates` long polling, 30-second bot setup; verified via full mock regression (real-device feedback welcome!).
+  - **Telegram (Beta)**: Uses `getUpdates` long polling. Disabled by default.
 - **5 Local AI CLI Engines Unified**:
   - **Claude Code (`cc`)** (including VS Code extension & Claude Desktop Code Local Mode),
   - **DeepSeek Harness (`dsh` / ACP)**,
@@ -57,9 +57,21 @@
 
 ---
 
+## Balance checks and credentials
+
+For `/balance` and automatic low-balance alerts, Relay uses a token only when balance checks are enabled and the same Claude Code `settings.json` file identifies DeepSeek as the provider. Set `env.ANTHROPIC_BASE_URL` to `https://api.deepseek.com/anthropic` or `https://api.deepseek.com` and use a matching DeepSeek token for `env.ANTHROPIC_AUTH_TOKEN`.
+
+Relay sends balance requests only to `https://api.deepseek.com/user/balance` and rejects redirects. If the provider is missing, another service is configured or the balance endpoint is customized, Relay skips the DeepSeek check. Antigravity quota checks still work independently. Set `balance.enabled` to `false` to turn off DeepSeek balance checks and alerts.
+
+## Language and confirmations in v1.0.1
+
+Select `EN` or `中文` in the launcher title bar. The next system message uses that language across all channels on this PC. Relay defaults to Chinese if no launcher settings exist. The switch covers help, confirmation cards and system messages. It preserves filenames, user text, session output and raw errors from external tools.
+
+Before confirming a transfer or file upload, check the destination, file path and requested action on the card. Reply `confirm` to proceed or `cancel` to stop. Both commands work in either language. Transfer receipts older than 30 minutes are no longer added to the next dispatcher chat. At Windows sign-in the launcher starts in the tray and waits until you open its window.
+
 ## Common `/` Commands
 
-Deterministic fast-path commands bypass the dispatcher model with zero latency:
+Relay handles these commands directly.
 
 | Command | Description |
 |---|---|
@@ -74,8 +86,9 @@ Deterministic fast-path commands bypass the dispatcher model with zero latency:
 | `/model [id\|default]` / `/effort [low\|medium\|high\|default]` | Override model or reasoning effort for the currently bound session (does not modify global CLI config) |
 | `/handoff [clear\|unlink]` (`/交接`) | Inspect/export Antigravity desktop sibling sync, manually clear workspace rule (also auto-cleaned after desktop reads it), or unlink pair |
 | `/last` / `/last file` | Re-send last long output / deliver full output as a file |
-| `/clean` / `/id` / `/余额` | Clear attachment staging / print full session ID & cwd / check DeepSeek balance |
-| `/本子` / `/换页` | View shared notebook / start a fresh dispatcher page (notebook preserved) |
+| `/clean` / `/id` | Clear staged attachments / show the full session ID and working directory |
+| `/balance` | Show the DeepSeek balance and Antigravity quota when enabled. Sign in to the `agy` CLI separately. Quota results are cached for five minutes. |
+| `/notebook` / `/reset` | View shared notebook / start a fresh dispatcher page (notebook preserved) |
 
 ---
 
@@ -98,6 +111,18 @@ Deterministic fast-path commands bypass the dispatcher model with zero latency:
 
 ---
 
+## Customize the dispatcher
+
+The shared [dispatcher instructions](dispatch/charter.md) define how tools and confirmations work. Keep personal preferences in the local data folder so you can update the shared instructions independently.
+
+1. Open **Overview** and select **Edit persona**. The launcher creates `data/persona.md` from the [example](dispatch/persona.example.md) if needed. You can also copy the example yourself.
+2. Describe your preferred tone and form of address. Use **Edit profile** to set background information in `data/profile.md`.
+3. Save your changes. The dispatcher reads them on the next turn. Keep the `data` directory when upgrading. Never put credentials in these files.
+
+## Telegram (Beta)
+
+Telegram is off by default. Local simulations cover polling, group commands, message splitting and attachment transfers. Live Telegram delivery has not been verified. If you report a problem, include steps to reproduce it and a redacted error message. Omit bot tokens, account IDs and private chats.
+
 ## Security Defaults & Notes
 
 - **Single-user DM allowlist**: Only IDs listed in each channel's `allowUsers` can interact; group chats are hard-blocked for `agy` dispatcher and work sessions.
@@ -105,6 +130,11 @@ Deterministic fast-path commands bypass the dispatcher model with zero latency:
 - **Risk notice**: Third-party QQ OneBot clients (NapCat/SnowLuma) carry account ban risks — prefer official Feishu / Discord bots or a secondary QQ account. Never store secrets in `data/memory.json`, `data/profile.md`, or `data/persona.md`.
 
 ---
+
+## Roadmap
+
+- **v1.0.1** supports five work engines, four messaging channels and bilingual runtime messages. Telegram remains in beta.
+- **Future work under consideration** includes an optional API dispatcher with built-in skills, permission presets and file tools, then local alerts and conditional reminders. These features are outside the current release.
 
 ## License
 

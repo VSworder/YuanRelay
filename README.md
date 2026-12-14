@@ -20,7 +20,7 @@
 ## 核心特性
 
 - **四通道免公网 IP 共存（可任选单开或多开）**：
-  - **飞书 / Lark**（官方 WebSocket 长连接，国内直连、免代理、零封号风险）；
+  - **飞书 / Lark**（通过官方 WebSocket 长连接接收消息）；
   - **Discord**（Gateway v10 长连接 + 代码块围栏感知分段）；
   - **QQ（OneBot v11）**（原生支持 NapCat 无黑窗静默托管、SnowLuma 与自定义 WS；若仅用飞书 / Discord / Telegram，完全无需装 QQ 或 NapCat）；
   - **Telegram（Beta）**（`getUpdates` 长轮询，30 秒建 Bot；已通过全套协议 Mock 回归，欢迎 Telegram 用户反馈真机体验）。
@@ -51,9 +51,21 @@
 
 ---
 
+## 余额查询与令牌使用
+
+使用 `/余额`、`/balance` 或后台低余额提醒时，Relay 只在启用余额查询且同一份 Claude Code `settings.json` 明确配置了 DeepSeek 官方服务时才使用其中的令牌。`env.ANTHROPIC_BASE_URL` 应为 `https://api.deepseek.com/anthropic` 或 `https://api.deepseek.com`，`env.ANTHROPIC_AUTH_TOKEN` 应为对应的 DeepSeek 令牌。
+
+Relay 仅向 `https://api.deepseek.com/user/balance` 查询余额，不跟随重定向。服务地址缺失、使用其他服务商或自定义余额接口时，Relay 跳过 DeepSeek 查询，已启用的 Antigravity 额度查询仍可使用。设置 `balance.enabled` 为 `false` 可关闭 DeepSeek 余额查询和提醒。
+
+## v1.0.1 的语言与回执
+
+在启动器标题栏点 `EN` 或 `中文`，下一条系统提示就会使用所选语言，无需重启 Relay。语言对本机所有通道生效。没有启动器配置时默认使用中文。切换语言会改变帮助、确认卡片和系统回执的显示，文件名、消息正文、引擎原始输出和第三方报错保留原文。
+
+转述和发送工作区文件时，请先核对卡片上的目标、路径和操作。转述可回复「确认转述」，文件可回复「确认发送」。两种语言都接受 `confirm` 和 `cancel`。未处理的转述结果超过 30 分钟后不会再插入下一轮前台对话。开机自启时，启动器会在托盘等待，打开主界面时才显示窗口。
+
 ## 常用 `/` 指令
 
-斜杠指令为确定性快路径（不经前台模型，零延迟）：
+以下指令由 Relay 直接解析。
 
 | 指令 | 说明 |
 |---|---|
@@ -68,8 +80,9 @@
 | `/model [模型\|default]` / `/effort [low\|medium\|high\|default]` | 按当前绑定会话临时切换模型或推理强度（不改本机全局配置；别名 `/模型`、`/强度`） |
 | `/handoff [clear\|unlink]`（`/交接`） | 导出/查看桌面双生同步状态，`clear` 手动清规则（桌面读完后也会自动清理），`unlink` 解除配对 |
 | `/last` / `/last file` | 重发上一轮超长输出 / 以文件发送全文 |
-| `/clean` / `/id` / `/余额` | 清空附件暂存区 / 查看完整 id 与 cwd / 查 DeepSeek 余额 |
-| `/本子` / `/换页` | 查看前台记忆 / 给当前前台引擎换一页新会话（本子不丢） |
+| `/clean` / `/id` | 清空附件暂存区 / 查看完整会话 ID 与工作目录 |
+| `/balance`（`/余额`） | 查看 DeepSeek 余额和已启用的 Antigravity 额度。需单独登录 `agy` CLI，额度缓存 5 分钟 |
+| `/notebook`（`/本子`） / `/reset`（`/换页`） | 查看前台记忆 / 给当前前台引擎换一页新会话（本子不丢） |
 
 ---
 
@@ -85,7 +98,7 @@
 | **Codex CLI (`codex`)** | CLI 与桌面端共用 `~/.codex/sessions/**/rollout-*.jsonl`（受 `CODEX_HOME` 控制） | 直接 `/h codex`、`/u` 续接或 `/new codex` 新建；默认采用保守 `workspace-write` 沙箱，支持文件收发与分支接力 |
 | **OpenCode (`opencode`)** | CLI 与桌面端共用无锁只读 `opencode.db`（受 `XDG_DATA_HOME` 控制） | 直接 `/h opencode`（别名 `/h oc`）、`/u` 续接或 `/new opencode` 新建；支持内置免费模型与自定义 provider |
 
-> **关于 Telegram 通道（Beta）的说明与反馈邀请**：Telegram 适配器已按官方 Bot API 规范实现 `getUpdates` 长轮询、`/cmd@bot` 剥离、代码块围栏分段与双向图片/文件收发并通过全套本地 Mock 回归；受限于开发机手机号验证码限制暂未进行真机实测，因此标为 **Beta**（默认关闭）。如果你手头有可用的 Telegram Bot 并实际启用了它，非常欢迎提 Issue 反馈真实使用体验或遇到的边界问题，帮助我们把它打磨成正式稳定版！
+> **Telegram（Beta）** 默认关闭。长轮询、群聊命令、分段和文件收发采用本地模拟测试，尚未做真机验证。欢迎通过 Issue 反馈，附上操作步骤和脱敏后的报错即可，请勿附带令牌或个人聊天内容。
 
 ### Antigravity 桌面版 1 对 1 同向持久兄弟 & 双向增量同步
 1. **首次出门建兄弟**：在聊天里发 `/h agy` 找到标有 `[桌面版·只读]` 的桌面版会话，对前台说「把这条桌面版会话接力开一条新 `agy`（或 `cc`）会话继续干活」。后端自动通过零锁只读 SQLite 获取官方精准工作区并登记 1 对 1 同向持久兄弟（`data/handoffs/index.json`）。
@@ -123,8 +136,8 @@
 
 ## 演进路线（Roadmap）
 
-- **v1.0（当前）**：五引擎（`cc` / `dsh` / `agy` / `codex` / `opencode`）× 四通道（飞书 / Discord / QQ OneBot / Telegram Beta）单人远程接线台 + Antigravity 桌面版双向增量同步 + WPF 单 EXE 托盘启动器。
-- **v1.2+（规划中）**：群组轻量 ChatOps / 服务器监控机器人模式（群内只读状态查询对全员开放、运维指令仅限白名单管理员触发、阈值告警推送与审计日志）。
+- **v1.0.1** 支持五种工作引擎、四个消息通道和中英文运行时回执。Telegram 保留 Beta。
+- **后续方向** 依次评估可选的原生 API 前台与内置技能、分级权限和文件工具、本地条件提醒与异常告警。当前版本尚未提供这些功能。
 
 ---
 

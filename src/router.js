@@ -26,8 +26,9 @@ import {
   takeTransferNote,
   buildSelfMeta,
 } from './dispatch.js';
+import { tr, isEnglish } from './i18n.js';
 import { say, fmtDur } from './voice.js';
-import { readBalance } from './balance.js';
+import { readAllBalances, formatBalanceReport } from './balance.js';
 import { loadProfile, loadMemory } from './memory.js';
 import { readFullTranscript } from './session-read.js';
 import {
@@ -47,7 +48,7 @@ import {
 const KNOWN_COMMANDS = new Set([
   'help', '?', 'h', 'ls', 'list', 'u', 'use', 'new', 'fork', 'stopbg', 'home', 'yxj', 'engine', 'handoff',
   'model', 'effort',
-  's', 'status', 'stop', 'last', 'clean', 'id', 'balance', 'reset',
+  's', 'status', 'stop', 'last', 'clean', 'id', 'balance', 'reset', 'notebook',
   ...Object.keys(aliases),
 ]);
 const ALL_CAP = 30;
@@ -55,36 +56,36 @@ const PAGE = 10;
 
 function buildHelp(dispatchEnabled) {
   const lines = [
-    dispatchEnabled ? '【接线员指令】' : '【接线员指令 · 纯指令模式】',
-    '— 会话与路由 —',
-    '/h                 看各引擎会话数',
-    `/h ${harnessIds.join('|')}  看会话列表（支持 /h oc、/h cc all）`,
-    '/u 3 / /u / /u 0   绑定第 3 条 / 看当前绑定 / 解绑',
-    '/new [引擎] [工作区] 新开会话（工作区可用短名或完整路径）',
-    '/cc 3 你好          不绑定，直接对第 3 条说话',
-    '直接发文字           发给当前绑定的会话',
+    dispatchEnabled ? tr('helpTitle') : tr('helpCommands'),
+    tr('helpSessions'),
+    tr('helpCounts'),
+    tr('helpList', { engines: harnessIds.join('|') }),
+    tr('helpBind'),
+    tr('helpNew'),
+    tr('helpDirect'),
+    tr('helpChat'),
     '',
-    '— 引擎与接力 —',
-    '/engine [cc|agy|on|off]  查看或热切前台引擎 / 纯指令模式',
-    '/model [模型|default]    查看或切换当前绑定会话的模型',
-    '/effort [low|medium|high|default]  切换当前会话推理强度（cc/codex）',
-    '/handoff [clear|unlink]  查看/导出交接、清理规则或解绑兄弟（/交接）',
-    '/fork / /stopbg    CC 后台冲突时建副本继续 / 停掉后台进程',
+    tr('helpEngines'),
+    tr('helpEngine'),
+    tr('helpModel'),
+    tr('helpEffort'),
+    tr('helpHandoff'),
+    tr('helpBackground'),
   ];
   if (dispatchEnabled) {
-    lines.push('/home              回前台总台（绑定时说「回前台」也可；兼容 /yxj）');
+    lines.push(tr('helpHome'));
   }
   lines.push(
     '',
-    '— 状态与工具 —',
-    '/s                 状态（绑定 / 运行进度 / 本机健康）',
-    '/stop              停掉正在跑的一轮',
-    '/last / /last file  重发上一轮输出 / 以文件发送全文',
-    '/clean / /id       清空附件暂存区 / 看完整会话 id 与 cwd',
-    '/余额              查 DeepSeek 余额',
+    tr('helpTools'),
+    tr('helpStatus'),
+    tr('helpStop'),
+    tr('helpLast'),
+    tr('helpClean'),
+    tr('helpBalance'),
   );
   if (dispatchEnabled) {
-    lines.push('/本子 / /换页       查看全部记忆 / 前台换一页（本子不丢）');
+    lines.push(tr('helpNotebook'));
   }
   return lines.join('\n');
 }
@@ -205,7 +206,7 @@ export class Router {
     if (!p.binding && !p.pending) return;
     const was = p.binding
       ? `${p.binding.harness} · ${shortPath(p.binding.cwd) || '?'} · ${shortId(p.binding.id)}`
-      : `新会话（${p.pending?.harness}）`;
+      : tr('pendingSession', { engine: p.pending?.harness });
     this.bumpEpoch(p);
     p.binding = null;
     p.pending = null;
@@ -213,7 +214,7 @@ export class Router {
     saveState();
     const send = this.senders.get(peerId);
     if (send) {
-      const span = ms >= 60000 ? `${Math.round(ms / 60000)} 分钟` : `${Math.round(ms / 1000)} 秒`;
+      const span = ms >= 60000 ? tr('minutes', { count: Math.round(ms / 60000) }) : tr('seconds', { count: Math.round(ms / 1000) });
       try {
         await send(say('autoUnbind', { span, was }));
       } catch {}
@@ -223,7 +224,7 @@ export class Router {
   // ---------- 跨会话转述：先发确认卡片，用户确认后才执行 ----------
   requestTransfer(peerId, { card, execute, send, meta = {} }) {
     if (this.transfers.has(peerId)) {
-      return { ok: false, error: '还有一条转述在等确认，先回复「确认转述」或「取消」' };
+      return { ok: false, error: tr('transferWaiting') };
     }
     const now = Date.now();
     const p = peer(peerId);
@@ -242,7 +243,7 @@ export class Router {
       if (!this.transfers.has(peerId)) return;
       this.transfers.delete(peerId);
       this.markTransfer(peerId, { status: 'expired', finishedAt: Date.now() });
-      Promise.resolve(send('（转述确认超时，已取消）')).catch(() => {});
+      Promise.resolve(send(tr('transferExpired'))).catch(() => {});
     }, ms);
     if (timer.unref) timer.unref();
     this.transfers.set(peerId, { card, execute, send, timer });
@@ -270,13 +271,13 @@ export class Router {
   // ---------- 工作区文件发送确认：先发确认卡片，用户确认后才上传 ----------
   requestFileSend(peerId, { card, execute, send, meta = {} }) {
     if (this.pendingSends.has(peerId)) {
-      return { ok: false, error: '还有一份文件在等发送确认，先回复「确认发送」或「取消」' };
+      return { ok: false, error: tr('sendWaiting') };
     }
     const ms = this.cfg.transferConfirmMs ?? 120000;
     const timer = setTimeout(() => {
       if (!this.pendingSends.has(peerId)) return;
       this.pendingSends.delete(peerId);
-      Promise.resolve(send('（文件发送确认超时，已取消）')).catch(() => {});
+      Promise.resolve(send(tr('sendExpired'))).catch(() => {});
     }, ms);
     if (timer.unref) timer.unref();
     this.pendingSends.set(peerId, { card, execute, send, meta, timer });
@@ -331,7 +332,7 @@ export class Router {
     p0.recent = (p0.recent || []).filter((x) => nowMs - x.t < 120000);
     p0.recent.push({ t: nowMs, len: text.length });
     if (p0.recent.length > 12) p0.recent = p0.recent.slice(-12);
-    if (!text && !attachments.length) return send('（空消息）');
+    if (!text && !attachments.length) return send(tr('emptyMessage'));
 
     // 有待确认的跨会话转述：确认/取消由 relay 直接处理，这条消息不进模型。
     // 回其他内容则取消转述，并照常把这条消息往下处理。
@@ -341,7 +342,7 @@ export class Router {
       if (text === '确认转述' || text === '确认' || low === 'confirm' || low === 'yes') {
         this.clearTransfer(peerId);
         this.markTransfer(peerId, { status: 'running', startedAt: Date.now() });
-        await send('已确认，正在执行…');
+        await send(tr('confirmed'));
         Promise.resolve()
           .then(() => pendingTransfer.execute())
           .then((res) => {
@@ -350,12 +351,12 @@ export class Router {
               status: ok ? 'done' : 'failed',
               finishedAt: Date.now(),
               preview: ok ? String((res && res.text) || '').replace(/\s+/g, ' ').slice(0, 400) : '',
-              error: ok ? '' : String((res && res.error) || '未知错误').slice(0, 300),
+              error: ok ? '' : String((res && res.error) || tr('unknownError')).slice(0, 300),
               sessionId: (res && res.sessionId) || null,
               notified: false,
             });
             if (!ok) {
-              Promise.resolve(send(`转述失败：${(res && res.error) || '未知错误'}`)).catch(() => {});
+              Promise.resolve(send(tr('transferFailed', { error: (res && res.error) || tr('unknownError') }))).catch(() => {});
             }
           })
           .catch((e) => {
@@ -365,14 +366,14 @@ export class Router {
               error: String(e.message || e).slice(0, 300),
               notified: false,
             });
-            Promise.resolve(send(`转述失败：${e.message || e}`)).catch(() => {});
+            Promise.resolve(send(tr('transferFailed', { error: e.message || e }))).catch(() => {});
           });
         return;
       }
       this.clearTransfer(peerId);
       this.markTransfer(peerId, { status: 'cancelled', finishedAt: Date.now() });
-      if (text === '取消' || text === '不转' || low === 'cancel' || low === 'no') return send('已取消操作。');
-      await send('已取消待确认转述，继续处理当前消息。');
+      if (text === '取消' || text === '不转' || low === 'cancel' || low === 'no') return send(tr('canceled'));
+      await send(tr('transferSkipped'));
     }
 
     // 有待确认的工作区文件发送：确认/取消由 relay 直接处理，不进模型。
@@ -383,17 +384,17 @@ export class Router {
         this.clearFileSend(peerId);
         try {
           await pendingSend.execute();
-          return send(`已发送：${pendingSend.meta?.name || '文件'}`);
+          return send(tr('sent', { name: pendingSend.meta?.name || tr('fileLabel') }));
         } catch (e) {
-          return send(`⚠ 文件发送失败：${e.message || e}`);
+          return send(tr('sendFailed', { error: e.message || e }));
         }
       }
       this.clearFileSend(peerId);
-      if (text === '取消' || text === '不发' || low === 'cancel' || low === 'no') return send('已取消发送文件。');
-      await send('已取消文件发送，继续处理当前消息。');
+      if (text === '取消' || text === '不发' || low === 'cancel' || low === 'no') return send(tr('sendCanceled'));
+      await send(tr('sendSkipped'));
     }
 
-    // 绑定状态下的逃生词：仅在开启前台「渊星笺」时生效
+    // 绑定状态下的逃生词：仅在开启自然语言前台时生效
     if (this.cfg.dispatch?.enabled && text && /^(回前台|回小渊|叫小渊|让小渊来|接小渊)$/.test(text)) {
       if (p0.binding) {
         const was = `${p0.binding.harness} · ${shortPath(p0.binding.cwd) || '?'} · ${shortId(p0.binding.id)}`;
@@ -404,7 +405,7 @@ export class Router {
         saveState();
         return send(say('backHome', { was }));
       }
-      return send('我在这儿。');
+      return send(tr('here'));
     }
 
     // 中文斜杠也认一个
@@ -431,9 +432,9 @@ export class Router {
     // 不认识的斜杠指令：绑定时原样转发给目标会话（/model、/compact 之类归它管）
     if (!KNOWN_COMMANDS.has(name)) {
       if (p0.binding) return this.toBound(peerId, text, send, attachments);
-      return send(`不认识指令 /${name}。发 /help 看指令表。`);
+      return send(tr('unknownCommand', { name }));
     }
-    if (attachments.length) return send('附件只支持发给会话正文：先 /u 绑定，再直接发文件。');
+    if (attachments.length) return send(tr('commandAttachment'));
 
     const rest = m[2].trim();
 
@@ -453,38 +454,39 @@ export class Router {
     if (name === 'last') return this.cmdLast(peerId, rest, send);
     if (name === 'clean') return this.cmdClean(peerId, send);
     if (name === 'balance') return this.cmdBalance(send);
+    if (name === 'notebook') return this.cmdNotebook(send);
     if (name === 'reset') return this.cmdResetDispatch(send);
     if (name === 'id') return this.cmdId(peerId, send);
 
     const hid = aliases[name];
     if (hid) return rest ? this.cmdDirect(peerId, hid, rest, send) : this.cmdList(peerId, hid, send);
 
-    return send(`不认识指令 /${name}。发送 /help 看指令表。`);
+    return send(tr('unknownCommandHint', { name }));
   }
 
   // ---------- /h ----------
   async cmdList(peerId, rest, send) {
     if (!rest) {
-      const lines = ['接线员 · harness 一览'];
+      const lines = [tr('engines')];
       for (const hid of Object.keys(harnesses)) {
         if (!this.cfg[hid]?.enabled) {
-          lines.push(`${hid}  ${harnesses[hid].label}（未启用）`);
+          lines.push(tr('disabledEngine', { id: hid, label: harnesses[hid].label }));
           continue;
         }
         let n = '!';
         try {
           n = (await this.listAll(hid)).length;
         } catch {}
-        lines.push(`${hid}  ${harnesses[hid].label}  ${n} 个会话`);
+        lines.push(tr('sessionCount', { id: hid, label: harnesses[hid].label, n }));
       }
-      lines.push('', `看列表：${harnessIds.map((id) => `/h ${id}`).join('  ')}`);
+      lines.push('', tr('listHint', { commands: harnessIds.map((id) => '/h ' + id).join('  ') }));
       return send(lines.join('\n'));
     }
 
     const parts = rest.split(/\s+/);
     const hid = aliases[parts[0].toLowerCase()];
-    if (!hid) return send(`不认识 ${parts[0]}。可选：${harnessIds.join(' / ')}`);
-    if (!this.cfg[hid]?.enabled) return send(`${hid} 未启用。`);
+    if (!hid) return send(tr('chooseEngine', { engine: parts[0], choices: harnessIds.join(' / ') }));
+    if (!this.cfg[hid]?.enabled) return send(tr('notEnabled', { hid }));
 
     // 列表晚于命令返回时，不要用旧结果覆盖用户后来发起的 /h
     const p = peer(peerId);
@@ -492,26 +494,26 @@ export class Router {
     p.listSeq = seq;
     p.lastList = null;
     const all = await this.listAll(hid);
-    if (!all.length) return send(`${hid}：没有可续接的会话。`);
+    if (!all.length) return send(tr('noSessions', { hid }));
 
     const scope = (parts[1] || '').toLowerCase();
     let page;
     let head;
     if (scope === 'all') {
       page = all.slice(0, ALL_CAP);
-      head = `${hid} · 全部 ${page.length} / 共 ${all.length}`;
+      head = tr('listAll', { hid, count: page.length, total: all.length });
     } else if (/^\d+$/.test(scope)) {
       const p = Math.max(1, parseInt(scope, 10));
       page = all.slice((p - 1) * PAGE, p * PAGE);
-      head = `${hid} · 第 ${p} 页（共 ${all.length}）`;
+      head = tr('page', { hid, p, count: all.length });
     } else {
       page = all.slice(0, PAGE);
-      head = `${hid} · 最近 ${page.length} / 共 ${all.length}`;
+      head = tr('recent', { hid, count: page.length, total: all.length });
     }
-    if (!page.length) return send(`${hid}：这一页是空的。`);
+    if (!page.length) return send(tr('emptyPage', { hid }));
     if ((p.listSeq || 0) !== seq) {
       // 晚到的旧页不要展示：用户看到的页和 lastList 必须一致
-      return send('列表已更新，这次结果作废，请重发 /h。');
+      return send(tr('listChanged'));
     }
     p.lastList = {
       harness: hid,
@@ -532,16 +534,16 @@ export class Router {
       const t = x.mtime ? fmtTime(x.mtime) : '  --   ';
       const proj = shortPath(x.cwd) || '?';
       const mark = x.readOnly
-        ? '  [桌面版·只读]'
+        ? tr('readOnly')
         : x.source === 'desktop-code'
-          ? '  [桌面Code]'
+          ? tr('desktopCode')
           : x.preset && (this.cfg.dsh?.transport || 'acp') === 'headless'
-            ? '  [桌面版·不能续]'
+            ? tr('noResume')
             : '';
       return `${i + 1}. ${t}  ${proj}  「${oneLine(x.title, 40)}」${mark}`;
     });
-    lines.unshift(head + (scope === 'all' ? '' : `（/h ${hid} all 看全部）`));
-    lines.push('', '绑定：/u 序号');
+    lines.unshift(head + (scope === 'all' ? '' : tr('showAll', { hid })));
+    lines.push('', tr('bindHint'));
     await send(lines.join('\n'));
   }
 
@@ -556,19 +558,19 @@ export class Router {
       p.pending = null;
       p.forkNext = false;
       saveState();
-      return send('已解绑。');
+      return send(tr('unbound'));
     }
 
     const n = parseInt(rest, 10);
-    if (!p.lastList?.items?.length) return send('先 /h <harness> 看列表，再 /u 序号。');
+    if (!p.lastList?.items?.length) return send(tr('listFirst'));
     if (!Number.isFinite(n) || n < 1 || n > p.lastList.items.length) {
-      return send(`序号超出范围（1–${p.lastList.items.length}）。`);
+      return send(tr('badIndex', { count: p.lastList.items.length }));
     }
     const item = p.lastList.items[n - 1];
     if (item.readOnly) {
       return send(
-        `⚠ 这条是 Antigravity 桌面版只读记录（${shortId(item.id)}），为避免损坏桌面端私有状态不支持直接绑定写入。\n` +
-          `推荐：直接对前台总台说「把这条桌面版会话接力开一条新 agy 或 cc 会话」，系统会无损打包上下文新开分支，干完活自动同步回工作区。`,
+        tr('readOnlyNotice', { id: shortId(item.id) }) +
+          tr('branchHint'),
       );
     }
     this.bumpEpoch(p);
@@ -585,7 +587,7 @@ export class Router {
     p.forkNext = false;
     saveState();
     return send(
-      `已绑定 ${item.harness} · ${shortPath(item.cwd) || '?'} · ${shortId(item.id)}\n「${oneLine(item.title, 50)}」\n直接发文字即可。`,
+      tr('bound', { harness: item.harness, cwd: shortPath(item.cwd) || '?', id: shortId(item.id), title: oneLine(item.title, 50) }),
     );
   }
 
@@ -601,19 +603,19 @@ export class Router {
       hid = aliases[first];
       pathArg = rest.slice(first.length).trim();
     }
-    if (!this.cfg[hid]?.enabled) return send(`${hid} 未启用。`);
+    if (!this.cfg[hid]?.enabled) return send(tr('notEnabled', { hid }));
 
     let cwd = (hid === p.binding?.harness ? p.binding?.cwd : null) || this.cfg[hid].defaultCwd;
     let note = '';
     if (pathArg) {
       const r = resolveWorkspace(pathArg);
       if (!r.ok) {
-        const choices = r.choices.length ? `\n可用工作区：${r.choices.join(' / ')}` : '';
-        return send(`找不到工作区「${pathArg}」。${choices}\n也可以写完整路径。`);
+        const choices = r.choices.length ? tr('workspaceChoices', { choices: r.choices.join(' / ') }) : '';
+        return send(tr('noWorkspace', { name: pathArg, choices }));
       }
       cwd = r.path;
       if (r.title && r.title !== shortPath(r.path)) note = ` · ${r.title}`;
-      if (!r.registered && hid === 'dsh') note += '（不在 DSH 工作区清单里，会显示为未分组）';
+      if (!r.registered && hid === 'dsh') note += tr('noDshGroup');
     }
     // 允许根白名单只约束显式路径；配置里的 defaultCwd / 继承的 binding cwd 视为可信
     const roots = Array.isArray(this.cfg.dispatch?.allowedRoots) ? this.cfg.dispatch.allowedRoots : [];
@@ -624,37 +626,37 @@ export class Router {
         const rr = norm(root);
         return target === rr || target.startsWith(rr + path.sep);
       });
-      if (!okRoot) return send(`路径不在允许的工作区根里。可用根：${roots.join(' / ')}`);
+      if (!okRoot) return send(tr('rootDenied', { roots: roots.join(' / ') }));
     }
 
     this.bumpEpoch(p);
     p.pending = { harness: hid, cwd };
     p.binding = null;
     saveState();
-    return send(`已切到新会话（${hid} · ${shortPath(cwd) || cwd}${note}）。下一条消息作为开场。`);
+    return send(tr('newSession', { hid, cwd: shortPath(cwd) || cwd, note }));
   }
 
   // ---------- /fork ----------
   async cmdFork(peerId, send) {
     const p = peer(peerId);
-    if (!p.binding) return send('先绑定一个会话，再 /fork。');
-    if (p.binding.harness !== 'cc') return send(`只有 cc 支持 fork；${p.binding.harness} 没有副本模式。`);
+    if (!p.binding) return send(tr('bindForFork'));
+    if (p.binding.harness !== 'cc') return send(tr('noFork', { engine: p.binding.harness }));
     this.bumpEpoch(p);
     p.forkNext = true;
     saveState();
     return send(
-      `已切到分支模式：下一条消息在副本里继续，原会话 ${shortId(p.binding.id)} 不动。\n发完会自动绑到副本上。`,
+      tr('fork', { id: shortId(p.binding.id) }),
     );
   }
 
   // ---------- /stopbg ----------
   async cmdStopBg(peerId, send) {
     const p = peer(peerId);
-    if (!p.binding) return send('先绑定会话。');
-    if (p.binding.harness !== 'cc') return send('只有 cc 有后台会话这个概念。');
+    if (!p.binding) return send(tr('bindFirst'));
+    if (p.binding.harness !== 'cc') return send(tr('noBackground'));
     const id = p.binding.id;
     const hit = await this.ccBusy(this.cfg.cc, id);
-    if (!hit) return send(`${shortId(id)} 不在后台列表里，直接发消息就行。`);
+    if (!hit) return send(tr('noBackgroundRun', { id: shortId(id) }));
 
     const child = spawn(this.cfg.cc.command, [...(this.cfg.cc.commandArgs || []), 'stop', hit.id || shortId(id)], {
       windowsHide: true,
@@ -662,8 +664,8 @@ export class Router {
     });
     const { stdout, stderr, code } = await collect(child);
     const msg = (stdout || stderr).trim().split('\n').slice(0, 3).join('\n');
-    if (code !== 0) return send(`⚠ 停止失败（退出码 ${code}）\n${truncate(msg, 300)}`);
-    return send(`已停止后台会话 ${shortId(id)}。\n现在直接发消息，resume 的就是它本身，不会产生副本。`);
+    if (code !== 0) return send(tr('stopFailed', { code, detail: truncate(msg, 300) }));
+    return send(tr('stoppedBackground', { id: shortId(id) }));
   }
 
   // ---------- /engine ----------
@@ -673,13 +675,13 @@ export class Router {
     const arg = String(rest || '').trim();
     if (!arg) {
       const m = buildSelfMeta(this.cfg);
-      const modeText = d.enabled ? `开启（前台=${m.harness} · 模型=${m.model} · 档位=${m.effort}）` : '已关闭（纯 / 指令模式）';
+      const modeText = d.enabled ? tr('enabledMode', { engine: m.harness, model: m.model, effort: m.effort }) : tr('disabledMode');
       const lines = [
-        `前台模式：${modeText}`,
-        `生图能力：${m.imageGen ? '支持（agy 内置）' : '不支持（切 /engine agy 可用）'}`,
-        `风格层：${m.hasPersona ? '自定义 data/persona.md' : '默认中性章程'}`,
-        `已启用引擎：${m.enabledHarnesses.join(' / ') || '无'}`,
-        '用法：/engine cc   /engine agy [模型]   /engine off   /engine on',
+        tr('mode', { mode: modeText }),
+        tr('imageSupport', { cap: tr(m.imageGen ? 'builtinDrawing' : 'noDrawing') }),
+        tr('style', { style: tr(m.hasPersona ? 'persona' : 'neutral') }),
+        tr('enabledEngines', { engines: m.enabledHarnesses.join(' / ') || tr('noEngines') }),
+        tr('engineUsage'),
       ];
       return send(lines.join('\n'));
     }
@@ -689,24 +691,24 @@ export class Router {
     if (cmd === 'off' || cmd === 'disable' || cmd === '关') {
       d.enabled = false;
       patchDispatchConfig({ enabled: false });
-      return send('已热切换为纯 `/` 指令模式（关闭前台总台）。随时发 /engine on 可恢复。');
+      return send(tr('engineOff'));
     }
     if (cmd === 'on' || cmd === 'enable' || cmd === '开') {
       d.enabled = true;
       patchDispatchConfig({ enabled: true });
       const m = buildSelfMeta(this.cfg);
-      return send(`已开启前台总台（当前：${m.harness} · ${m.model}）。`);
+      return send(tr('engineOn', { engine: m.harness, model: m.model }));
     }
 
     const target = cmd === 'claude' ? 'cc' : cmd === 'antigravity' ? 'agy' : cmd;
     if (target !== 'cc' && target !== 'agy') {
-      return send('前台仅支持 cc 或 agy（也可用 /engine on 或 /engine off）。');
+      return send(tr('unsupportedDispatcher'));
     }
     if (!this.cfg[target]?.enabled) {
-      return send(`⚠ 引擎 ${target} 尚未启用，请先在启动器或 config.json 中启用 ${target}。`);
+      return send(tr('disabledDispatcher', { target }));
     }
     if (target === 'agy' && isGroupPeer(peerId)) {
-      return send('⚠ agy 前台仅限本人私聊使用，不支持群聊切换。');
+      return send(tr('groupSwitch'));
     }
 
     const modelArg = parts.slice(1).join(' ').trim();
@@ -720,7 +722,7 @@ export class Router {
     patchDispatchConfig(patch);
     const m = buildSelfMeta(this.cfg);
     return send(
-      `已热切前台为 ${m.harness}（模型：${m.model} · ${m.imageGen ? '支持生图' : '文字引擎'}）。无需重启，本子与各引擎会话历史均已保留。`,
+      tr('engineChanged', { engine: m.harness, model: m.model, cap: tr(m.imageGen ? 'canDraw' : 'textOnly') }),
     );
   }
 
@@ -729,34 +731,34 @@ export class Router {
     const p = peer(peerId);
     const slot = p.binding || p.pending;
     if (!slot) {
-      return send('当前未绑定会话。请先 /u 绑定会话（或 /new 准备新会话）；切换前台模型请用 /engine。');
+      return send(tr('modelBind'));
     }
     const hid = slot.harness;
     if (hid === 'dsh') {
-      return send('dsh 会话模型由其本地配置/会话预设决定，暂不支持按会话热切模型。');
+      return send(tr('dshPreset'));
     }
     const arg = String(rest || '').trim();
     if (!arg) {
-      const cur = slot.model || `默认（${this.cfg[hid]?.model || '沿用引擎全局配置'}）`;
-      const lines = [`当前会话模型（${hid}）：${cur}`];
+      const cur = slot.model || tr('defaultModel', { model: this.cfg[hid]?.model || tr('useGlobal') });
+      const lines = [tr('currentModel', { hid, cur })];
       if (hid === 'cc') {
         const { defaultModel, models } = discoverCcModels(this.cfg.cc);
         if (models.length) {
-          lines.push(`本机 CC 配置可选模型：${models.join(' / ')}${defaultModel ? `（默认：${defaultModel}）` : ''}`);
+          lines.push(tr('ccModels', { models: models.join(' / '), suffix: defaultModel ? tr('defaultSuffix', { defaultModel }) : '' }));
         }
       }
-      lines.push('用法：/model <模型名>   或   /model default（恢复默认）');
+      lines.push(tr('modelUsage'));
       return send(lines.join('\n'));
     }
     const low = arg.toLowerCase();
     if (low === 'default' || low === 'reset' || low === 'clear' || arg === '默认' || arg === '重置') {
       delete slot.model;
       saveState();
-      return send(`已恢复当前 ${hid} 会话模型为默认配置。`);
+      return send(tr('modelReset', { hid }));
     }
     slot.model = arg;
     saveState();
-    return send(`已为当前 ${hid} 会话切换模型：${slot.model}（仅影响本会话，不改全局配置；/model default 可恢复）。`);
+    return send(tr('modelSet', { hid, model: slot.model }));
   }
 
   // ---------- /effort（当前绑定会话临时覆盖推理强度，支持 cc / codex） ----------
@@ -764,16 +766,16 @@ export class Router {
     const p = peer(peerId);
     const slot = p.binding || p.pending;
     if (!slot) {
-      return send('当前未绑定会话。请先 /u 绑定会话（或 /new 准备新会话）。');
+      return send(tr('effortBind'));
     }
     const hid = slot.harness;
     if (hid !== 'cc' && hid !== 'codex') {
-      return send(`${hid} 暂不支持按会话切换推理强度（当前支持 cc / codex）。`);
+      return send(tr('unsupportedEffort', { hid }));
     }
     const arg = String(rest || '').trim();
     if (!arg) {
       return send(
-        `当前会话推理强度（${hid}）：${slot.effort || '默认'}\n用法：/effort low | medium | high | default`,
+        tr('effortValue', { hid, value: slot.effort || tr('defaultValue') }),
       );
     }
     const map = { low: 'low', 低: 'low', medium: 'medium', 中: 'medium', high: 'high', 高: 'high' };
@@ -781,15 +783,15 @@ export class Router {
     if (low === 'default' || low === 'reset' || low === 'clear' || arg === '默认' || arg === '重置') {
       delete slot.effort;
       saveState();
-      return send(`已恢复当前 ${hid} 会话推理强度为默认。`);
+      return send(tr('effortReset', { hid }));
     }
     const val = map[low] || map[arg];
     if (!val) {
-      return send('可选强度：low（低）/ medium（中）/ high（高）/ default（默认）。');
+      return send(tr('effortUsage'));
     }
     slot.effort = val;
     saveState();
-    return send(`已为当前 ${hid} 会话设置推理强度：${val}（仅影响本会话，不改全局配置；/effort default 可恢复）。`);
+    return send(tr('effortSet', { hid, val }));
   }
 
   // ---------- /handoff（/交接） ----------
@@ -807,39 +809,39 @@ export class Router {
       let ws = p.binding?.cwd || '';
       if (wsArg) {
         const r = resolveWorkspace(wsArg);
-        if (!r.ok) return send(`找不到工作区「${wsArg}」，请绑定会话后发 /handoff clear 或传入有效工作区名。`);
+        if (!r.ok) return send(tr('clearBadWorkspace', { workspace: wsArg }));
         ws = r.path;
         const roots = Array.isArray(this.cfg.dispatch?.allowedRoots) ? this.cfg.dispatch.allowedRoots.filter(Boolean) : [];
         if (roots.length) {
           const norm = (x) => path.resolve(String(x)).toLowerCase().replace(/[\\/]+$/, '');
           const target = norm(ws);
           if (!roots.some((root) => target === norm(root) || target.startsWith(norm(root) + path.sep))) {
-            return send(`工作区不在允许的白名单根目录内，拒绝清理。`);
+            return send(tr('clearDenied'));
           }
         }
       }
-      if (!ws) return send('当前没有绑定会话，也未指定工作区。用法：/handoff clear [工作区名]');
+      if (!ws) return send(tr('clearNeedsWorkspace'));
       const res = clearWorkspaceHandoff(ws);
-      if (!res.ok) return send(`⚠ 清理失败：${res.error}`);
-      if (!res.existed) return send(`工作区 ${shortPath(ws) || ws} 下目前没有远程交接规则文件。`);
-      return send(`已移除工作区同步规则：${res.path}\n（备份镜像仍保留在 data/handoffs/，按需查看）`);
+      if (!res.ok) return send(tr('clearFailed', { error: res.error }));
+      if (!res.existed) return send(tr('noRule', { workspace: shortPath(ws) || ws }));
+      return send(tr('cleared', { path: res.path }));
     }
 
     if (sub === 'unlink' || sub === '解绑兄弟' || sub === '解除配对' || sub === '解绑') {
       const targetId = parts[1] || p.binding?.id || '';
       if (!targetId) {
-        return send('当前没有绑定会话，也未指定会话 ID。用法：/handoff unlink [会话ID]');
+        return send(tr('unlinkNeedsId'));
       }
       const res = removePair(targetId);
       if (!res.ok) {
-        return send(`未找到与 ${shortId(targetId)} 关联的持久兄弟配对。`);
+        return send(tr('noPair', { id: shortId(targetId) }));
       }
       if (p.binding && (String(p.binding.id) === String(res.removed.branchId) || String(p.binding.id) === String(res.removed.desktopId))) {
         delete p.binding.handoff;
         saveState();
       }
       return send(
-        `已解除持久兄弟配对（桌面 ${shortId(res.removed.desktopId)} ↔ 分支 ${res.removed.branchHarness} ${shortId(res.removed.branchId)}）。\n（不会删除任何会话，仅停止双向自动同步）`,
+        tr('unlinked', { desktop: shortId(res.removed.desktopId), engine: res.removed.branchHarness, id: shortId(res.removed.branchId) }),
       );
     }
 
@@ -849,10 +851,10 @@ export class Router {
       const full = readFullTranscript(this.cfg, b, { includeTools: true });
       if (!full.ok) {
         if (full.schemaMismatch) this.log(`[handoff] ${full.error}`);
-        return send(`⚠ 暂时读不到当前会话转录：${full.error}`);
+        return send(tr('noTranscript', { error: full.error }));
       }
       if (!full.turns.length) {
-        return send('当前会话还没有可导出的对话轮次。');
+        return send(tr('noTurns'));
       }
       const syncWs = pair?.workspace || b.cwd;
       const sync = writeReturnHandoff(this.cfg, {
@@ -864,35 +866,35 @@ export class Router {
         allowWorkspaceRule: b.handoff ? b.handoff.allowWorkspaceRule !== false : pair ? pair.allowWorkspaceRule !== false : true,
       });
       const lines = [
-        `已导出交接记录（${b.harness} · ${shortPath(syncWs) || '?'} · ${shortId(b.id)}，共 ${sync.turnCount} 条，${fmtSize(sync.bytes)}）`,
+        tr('exported', { engine: b.harness, workspace: shortPath(syncWs) || '?', id: shortId(b.id), count: sync.turnCount, size: fmtSize(sync.bytes) }),
       ];
       if (pair) {
         lines.push(
-          `· 持久兄弟配对：桌面 ${shortId(pair.desktopId)} ↔ 本分支（已同步桌面水位线：${pair.desktopSyncedTurns || 0} 条，/handoff unlink 可解除）`,
+          tr('paired', { desktop: shortId(pair.desktopId), count: pair.desktopSyncedTurns || 0 }),
         );
       }
       if (sync.workspaceRulePath) {
-        lines.push(`· 工作区自动感知规则：${sync.workspaceRulePath}`);
-        if (sync.gitExcluded) lines.push('· Git 隔离：已写入 .git/info/exclude（git status 零脏改动）');
-        lines.push('· 回到桌面版原会话直接继续聊即可自动感知；消化完后发 /handoff clear 可移除');
+        lines.push(tr('rulePath', { path: sync.workspaceRulePath }));
+        if (sync.gitExcluded) lines.push(tr('excluded'));
+        lines.push(tr('resumeDesktop'));
       } else {
-        lines.push('· 未写入工作区规则（当前工作区不在 allowedRoots 白名单或为前台目录）');
+        lines.push(tr('noRuleWritten'));
       }
-      lines.push(`· 镜像备份：${sync.mirrorPath}`);
+      lines.push(tr('backup', { path: sync.mirrorPath }));
       return send(lines.join('\n'));
     }
 
     const list = listHandoffs();
     if (!list.length) {
-      return send('目前没有已生成的交接记录。\n先绑定会话后发 /handoff 导出，或通过分支接力自动生成。');
+      return send(tr('noHistory'));
     }
-    const lines = ['最近的远程交接记录（data/handoffs）'];
+    const lines = [tr('history')];
     for (let i = 0; i < Math.min(8, list.length); i++) {
       const it = list[i];
       lines.push(`${i + 1}. ${fmtTime(it.mtime)}  ${it.name}（${fmtSize(it.size)}）`);
       lines.push(`   ${it.path}`);
     }
-    lines.push('', '清理工作区同步规则：/handoff clear [工作区名]');
+    lines.push('', tr('clearHint'));
     return send(lines.join('\n'));
   }
 
@@ -904,20 +906,20 @@ export class Router {
     if (runs.length) {
       const head = runs[0];
       const secs = Math.round((Date.now() - head.since) / 1000);
-      const act = head.activities?.length ? ` · 最近：${head.activities.join(' → ')}` : '';
-      lines.push(`正在跑：${head.label}（${secs}s${act}）${runs.length > 1 ? `，另有 ${runs.length - 1} 条排队` : ''}`);
+      const act = head.activities?.length ? tr('recentActivity', { activity: head.activities.join(' → ') }) : '';
+      lines.push(tr('running', { label: head.label, secs, act, queue: runs.length > 1 ? tr('queue', { count: runs.length - 1 }) : '' }));
     } else {
-      lines.push('状态：空闲');
+      lines.push(tr('idle'));
     }
     const h = await systemHealth().catch(() => null);
     if (h) {
       const parts = [];
       if (h.cpu) parts.push(`CPU ${h.cpu}`);
-      if (h.mem) parts.push(`内存 ${h.mem}`);
-      if (h.power) parts.push(`电源 ${h.power}`);
-      if (parts.length) lines.push(`本机：${parts.join(' · ')}`);
-      if (h.disks?.length) lines.push(`磁盘：${h.disks.join(' / ')}`);
-      if (h.topProcs?.length) lines.push(`占用前三：${h.topProcs.join('、')}`);
+      if (h.mem) parts.push(tr('memory', { mem: h.mem }));
+      if (h.power) parts.push(tr('power', { power: h.power.replace(/^插电/, tr('powerAC')).replace(/^电池/, tr('powerBattery')) }));
+      if (parts.length) lines.push(tr('host', { info: parts.join(' · ') }));
+      if (h.disks?.length) lines.push(tr('disks', { disks: h.disks.map((disk) => disk.replace(/剩$/, tr('diskFree'))).join(' / ') }));
+      if (h.topProcs?.length) lines.push(tr('processes', { processes: h.topProcs.join(isEnglish() ? ', ' : '、') }));
     }
     return send(lines.join('\n'));
   }
@@ -925,29 +927,29 @@ export class Router {
   // ---------- /stop ----------
   async cmdStop(peerId, send) {
     const runs = this.runsFor(peerId);
-    if (!runs.length) return send('没有在跑的任务。');
+    if (!runs.length) return send(tr('nothingRunning'));
     for (const r of runs) {
       r.stopped = true;
       r.ac.abort();
     }
     const label = runs[runs.length - 1].label;
-    return send(`⏹ 已中止：${label}${runs.length > 1 ? `（含排队 ${runs.length - 1} 条）` : ''}`);
+    return send(tr('stopped', { label, queue: runs.length > 1 ? tr('stoppedQueue', { count: runs.length - 1 }) : '' }));
   }
 
   // ---------- /last ----------
   async cmdLast(peerId, rest, send) {
     const p = peer(peerId);
-    if (!p.lastOut || !fs.existsSync(p.lastOut)) return send('没有上一轮输出。');
+    if (!p.lastOut || !fs.existsSync(p.lastOut)) return send(tr('noLast'));
     const mode = String(rest || '').trim().toLowerCase();
     if (mode === 'file' || mode === '文件') {
       const sendFile = this.fileSenders.get(peerId);
-      if (!sendFile) return send('当前通道暂不支持发送文件，请直接用 /last 查看文本。');
+      if (!sendFile) return send(tr('noSend'));
       const name = path.basename(p.lastOut);
       try {
         await sendFile(p.lastOut, name);
-        return send(`已将上一轮全文以文件发送（${name}）。`);
+        return send(tr('sentLast', { name }));
       } catch (e) {
-        return send(`⚠ 发送文件失败：${e.message || e}`);
+        return send(tr('sendLastFailed', { error: e.message || e }));
       }
     }
     const t = fs.readFileSync(p.lastOut, 'utf8');
@@ -958,7 +960,7 @@ export class Router {
   // ---------- /换页 ----------
   async cmdResetDispatch(send) {
     if (!this.cfg.dispatch?.enabled) {
-      return send('当前为纯指令模式（已关闭前台总台），可在启动器中重新开启。');
+      return send(tr('commandsOnly'));
     }
     const cur = loadDispatch();
     const hid = this.cfg.dispatch?.harness || 'cc';
@@ -973,49 +975,48 @@ export class Router {
     const m = loadMemory();
     const open = m.todos.filter((x) => !x.done);
     const done = m.todos.filter((x) => x.done);
-    const lines = ['本子', ''];
-    lines.push(`关于你（只读，手动编辑 data/profile.md）：${profile.length ? profile.join('；') : '（空）'}`);
-    lines.push(`偏好：${m.prefs.length ? m.prefs.join('；') : '（空）'}`);
-    lines.push(`在做：${m.doing.length ? m.doing.join('；') : '（空）'}`);
+    const lines = [tr('notebook'), ''];
+    lines.push(tr('about', { profile: profile.length ? profile.join(isEnglish() ? ', ' : '；') : tr('noItems') }));
+    lines.push(tr('preferences', { prefs: m.prefs.length ? m.prefs.join(isEnglish() ? ', ' : '；') : tr('noItems') }));
+    lines.push(tr('doing', { doing: m.doing.length ? m.doing.join(isEnglish() ? ', ' : '；') : tr('noItems') }));
     if (open.length) {
-      lines.push('待办：');
+      lines.push(tr('todos'));
       for (const t of open) {
-        const due = t.dueAt ? ` · ${new Date(t.dueAt).toLocaleString('zh-CN', { hour12: false })}` : '';
+        const due = t.dueAt ? ` · ${new Date(t.dueAt).toLocaleString(isEnglish() ? 'en-US' : 'zh-CN', { hour12: false })}` : '';
         lines.push(`  [${t.id}] ${t.text}${due}`);
       }
     } else {
-      lines.push('待办：（空）');
+      lines.push(tr('noTodos'));
     }
-    if (done.length) lines.push(`已完成：${done.length} 条`);
+    if (done.length) lines.push(tr('doneCount', { count: done.length }));
     return send(lines.join('\n'));
   }
 
   // ---------- /余额 ----------
   async cmdBalance(send) {
-    const b = await readBalance(this.cfg);
-    if (!b.ok) return send(`查不到余额：${b.error}`);
-    return send(`余额 ${b.total} ${b.currency}（赠送 ${b.granted} / 充值 ${b.topped}）`);
+    const res = await readAllBalances(this.cfg);
+    return send(formatBalanceReport(res));
   }
 
   // ---------- /clean ----------
   async cmdClean(peerId, send) {
     const p = peer(peerId);
     const cwd = p.pending?.cwd || p.binding?.cwd;
-    if (!cwd) return send('没有绑定会话，不知道清哪儿。');
+    if (!cwd) return send(tr('noInbox'));
     const dir = path.join(cwd, '.relay-inbox');
     try {
       fs.rmSync(dir, { recursive: true, force: true });
-      return send(`已清空 ${shortPath(cwd) || cwd} 下的 .relay-inbox。`);
+      return send(tr('inboxCleared', { cwd: shortPath(cwd) || cwd }));
     } catch (e) {
-      return send(`清理失败：${e.message}`);
+      return send(tr('inboxFailed', { error: e.message }));
     }
   }
 
   // ---------- /id ----------
   async cmdId(peerId, send) {
     const p = peer(peerId);
-    if (p.pending) return send(`待新建：${p.pending.harness} · ${p.pending.cwd}`);
-    if (!p.binding) return send('没有绑定。');
+    if (p.pending) return send(tr('pendingNew', { hid: p.pending.harness, cwd: p.pending.cwd }));
+    if (!p.binding) return send(tr('noBinding'));
     const b = p.binding;
     return send(`${b.harness}\nid: ${b.id}\ncwd: ${b.cwd || '?'}`);
   }
@@ -1026,18 +1027,18 @@ export class Router {
     if (!m) {
       const p = peer(peerId);
       if (p.binding?.harness === hid && rest) return this.toBound(peerId, rest, send);
-      return send(`用法：/${hid} <序号> <要说的话>，或先 /h ${hid} 看列表。`);
+      return send(tr('directUsage', { engine: hid, id: hid }));
     }
     const n = parseInt(m[1], 10);
     const text = m[2].trim();
     const p = peer(peerId);
-    if (!p.lastList || p.lastList.harness !== hid) return send(`先 /h ${hid} 看列表。`);
+    if (!p.lastList || p.lastList.harness !== hid) return send(tr('showListFirst', { hid }));
     const item = p.lastList.items[n - 1];
-    if (!item) return send(`序号超出范围（1–${p.lastList.items.length}）。`);
+    if (!item) return send(tr('badIndex', { count: p.lastList.items.length }));
     if (item.readOnly) {
       return send(
-        `⚠ 这条是 Antigravity 桌面版只读记录（${shortId(item.id)}），不支持直接发消息写入。\n` +
-          `请对前台总台发起分支接力（新开 agy / cc 会话带入上下文）。`,
+        tr('readOnlyDirect', { id: shortId(item.id) }) +
+          tr('directHandoff'),
       );
     }
     return this.runOn(peerId, { ...item, harness: hid }, text, send, false);
@@ -1079,11 +1080,11 @@ export class Router {
         if (!told && Date.now() - start > 30000) {
           told = true;
           try {
-            await send('新会话还在开，开好后会自动接着发。');
+            await send(tr('starting'));
           } catch {}
         }
       }
-      return send('新会话还没开出来，这条没发出去。');
+      return send(tr('notStarted'));
     }
     if (p.pending) {
       // 抢占 pending：连发两条时只有一条能开新会话
@@ -1116,7 +1117,7 @@ export class Router {
     }
     if (!p.binding) {
       if (this.cfg.dispatch?.enabled) return this.runDispatcher(peerId, text, send, attachments);
-      return send('还没绑定会话。先 /h 看列表、/u 序号绑定；或 /new 新开一个。');
+      return send(tr('noSession'));
     }
     const b = p.binding;
     const fork = !!p.forkNext;
@@ -1143,10 +1144,10 @@ export class Router {
   // ---------- /yxj（回前台） ----------
   async cmdYxj(peerId, send) {
     if (!this.cfg.dispatch?.enabled) {
-      return send('当前为纯指令模式（已关闭前台总台），用 /u 0 可解绑当前会话；如需启用前台请在启动器打开开关。');
+      return send(tr('homeDisabled'));
     }
     const p = peer(peerId);
-    if (!p.binding && !p.pending) return send('本来就在前台。');
+    if (!p.binding && !p.pending) return send(tr('alreadyHome'));
     const was = p.binding;
     this.bumpEpoch(p);
     p.binding = null;
@@ -1154,14 +1155,14 @@ export class Router {
     p.forkNext = false;
     saveState();
     return send(
-      was ? `回来了。刚才是 ${was.harness} · ${shortPath(was.cwd) || '?'} · ${shortId(was.id)}。` : '回来了。',
+      was ? tr('backFrom', { engine: was.harness, cwd: shortPath(was.cwd) || '?', id: shortId(was.id) }) : tr('back'),
     );
   }
 
-  // ---------- 前台会话（渊星笺） ----------
+  // ---------- 前台会话 ----------
   async runDispatcher(peerId, text, send, attachments = []) {
     const d = this.cfg.dispatch;
-    if (!d?.enabled) return send('还没绑定会话。先 /h 看列表、/u 序号绑定；或 /new 新开一个。');
+    if (!d?.enabled) return send(tr('noSession'));
 
     // 附件落在前台自己的工作区，她自己 Read
     let prompt = text;
@@ -1170,7 +1171,7 @@ export class Router {
       try {
         inbox = this.saveAttachments(d.cwd, attachments);
       } catch (e) {
-        return send(`附件没存下来：${e.message}`);
+        return send(tr('saveFailed', { error: e.message }));
       }
       const lines = inbox.map((f) => `[附件] ${f.rel} (${fmtSize(f.size)})`);
       const chName = describeChannel(peerId);
@@ -1185,16 +1186,16 @@ export class Router {
 
     const hid = d.harness || 'cc';
     const h = harnesses[hid];
-    if (!h) return send(`⚠ 未知前台引擎：${hid}`);
+    if (!h) return send(tr('unknownDispatcher', { hid }));
     if (!this.cfg[hid]?.enabled) {
-      return send(`⚠ 前台引擎 ${hid} 未启用（请在启动器或 config.json 启用 ${hid}，或把前台切回 cc）。`);
+      return send(tr('dispatcherDisabled', { hid }));
     }
     // 合规保护：agy 订阅仅限本人私聊使用，禁止群聊共享
     if (hid === 'agy' && isGroupPeer(peerId)) {
-      return send('⚠ agy 前台仅限本人私聊使用，不支持群聊。');
+      return send(tr('groupDenied'));
     }
 
-    const label = hid === 'agy' ? 'YuanRelay 前台 (agy)' : 'YuanRelay 前台';
+    const label = tr('dispatcher') + (hid === 'agy' ? ' (agy)' : '');
 
     const activity = await this.buildActivity();
     const cfg = dispatcherCfg(this.cfg, peerId, activity);
@@ -1242,7 +1243,7 @@ export class Router {
       clearTimeout(timer);
       this.finish(rec);
       if (e.code === 'queue-full') return send(say('queueFull', { max: this.cfg.maxQueue }));
-      return send(`⚠ 前台出错：${e.message || e}`);
+      return send(tr('dispatcherFailed', { error: e.message || e }));
     }
     clearTimeout(timer);
     this.finish(rec);
@@ -1251,7 +1252,7 @@ export class Router {
     const out = stripAnsi(res.text || '').trim();
     if (!out) {
       const tail = (res.stderr || '').split('\n').slice(-6).join('\n');
-      return send(`⚠ 前台没有输出${res.code ? `（退出码 ${res.code}）` : ''}\n${truncate(tail, 400)}`);
+      return send(tr('dispatcherEmpty', { detail: res.code ? tr('exitDetail', { code: res.code }) : '', tail: truncate(tail, 400) }));
     }
     await send(out);
     if (hid === 'cc') await this.warnContextIfNeeded(res.sessionId, send);
@@ -1286,7 +1287,7 @@ export class Router {
     const h = harnesses[hid];
     const cfg = this.cfg[hid];
     const key = `${hid}:${item.id || 'new'}`;
-    const label = `${hid} · ${shortPath(item.cwd) || '?'} · ${fresh ? '新会话' : shortId(item.id)}`;
+    const label = `${hid} · ${shortPath(item.cwd) || '?'} · ${fresh ? tr('newLabel') : shortId(item.id)}`;
 
     // CC 拒绝 resume 后台正在跑的会话，先查一下，别等它报错
     if (hid === 'cc' && !fresh && !fork) {
@@ -1303,9 +1304,9 @@ export class Router {
       const chk = await h.checkAdoptable(cfg, item.id);
       if (!chk.ok) {
         const msg =
-          `⚠ 这个 dsh 会话接不了：${chk.reason}\n` +
-          `· /new ${shortPath(item.cwd) || ''} 开个新会话干活\n` +
-          `· 或者改用 cc`;
+          tr('dshUnable', { reason: chk.reason }) +
+          tr('dshNew', { cwd: shortPath(item.cwd) || '' }) +
+          tr('dshAlternative');
         await send(msg);
         return { ok: false, error: msg };
       }
@@ -1319,7 +1320,7 @@ export class Router {
       try {
         inbox = this.saveAttachments(baseCwd, attachments);
       } catch (e) {
-        const msg = `⚠ 附件保存失败：${e.message}`;
+        const msg = tr('attachmentFailed', { error: e.message });
         await send(msg);
         return { ok: false, error: msg };
       }
@@ -1421,7 +1422,7 @@ export class Router {
         return { ok: false, error: 'queue-full' };
       }
       this.log('[run] 异常', String(e?.stack || e));
-      const msg = `⚠ 出错：${e.message || e}`;
+      const msg = tr('taskError', { error: e.message || e });
       await send(msg);
       return { ok: false, error: msg };
     }
@@ -1429,7 +1430,7 @@ export class Router {
     this.finish(rec);
 
     if (ac.signal.aborted) {
-      if (!rec.stopped) await send(`${say('aborted')}（超时）`);
+      if (!rec.stopped) await send(`${say('aborted')}${tr('timedOut')}`);
       return { ok: false, error: rec.stopped ? 'stopped' : 'timeout' };
     }
     const secs = Math.round((Date.now() - t0) / 1000);
@@ -1445,16 +1446,16 @@ export class Router {
       const rawDetail = out || (res.stderr || '').split('\n').slice(-8).join('\n');
       const isToolDef422 = /unknown variant [`'"]?tool_definition[`'"]?/i.test(errText);
       const hint = isToolDef422
-        ? '\n（这条旧 CC 会话含 DeepSeek 接口不兼容的 tool_definition 历史块，无法续接；请换一条或用 /new 开新会话）'
+        ? tr('incompatibleHint')
         : '';
-      const msg = `${say('failed', { code: res.code || 'API' })}\n${truncate(rawDetail, 600) || '（没有输出）'}${hint}`;
+      const msg = `${say('failed', { code: res.code || 'API' })}\n${truncate(rawDetail, 600) || tr('noOutput')}${hint}`;
       await send(msg);
       const shortErr = isToolDef422
-        ? '旧 CC 会话含不兼容的 tool_definition 历史块，无法续接（请换一条或开新会话）'
-        : truncate(rawDetail, 260) || `退出码 ${res.code}`;
+        ? tr('incompatible')
+        : truncate(rawDetail, 260) || tr('exitCode', { code: res.code });
       return { ok: false, error: shortErr };
     }
-    if (!out) out = '（没有输出）';
+    if (!out) out = tr('noOutput');
     // 任意会话跑完（含新建/分支接力/续接）立刻清掉该引擎的 30s 列表缓存，确保新会话和最新 mtime 立即可见
     this.cache.delete(hid);
 
@@ -1464,7 +1465,7 @@ export class Router {
     if (fresh) {
       if (bindingChanged()) {
         // 期间用户 /u、/new 或解绑过：不要用这一轮的结果覆盖新选择
-        note = '（期间绑定已变，本次结果未写回）';
+        note = tr('bindingChanged');
       } else {
         const newId = res.sessionId || item.id;
         if (newId) {
@@ -1482,7 +1483,7 @@ export class Router {
           // DSH 桌面版按 workspace.json 的 sessionIds 分组，不登记就是「未分组」
           if (hid === 'dsh' && this.cfg.dsh?.registerInWorkspace !== false) {
             const r = registerSession(newId, res.cwd || item.cwd);
-            if (r.ok) note = `已登记到分组：${r.title}`;
+            if (r.ok) note = tr('registered', { title: r.title });
             else this.log(`[dsh] 未登记到分组：${r.reason}`);
           }
         }
@@ -1493,7 +1494,7 @@ export class Router {
 
     if (fork) {
       if (bindingChanged()) {
-        note = '（期间绑定已变，副本未写回）';
+        note = tr('forkChanged');
       } else {
         const newId = res.sessionId || item.id;
         p.binding = {
@@ -1507,7 +1508,7 @@ export class Router {
         };
         p.forkNext = false;
         saveState();
-        note = `已切到副本：${shortId(newId)}`;
+        note = tr('forkBound', { id: shortId(newId) });
       }
     }
 
@@ -1517,7 +1518,7 @@ export class Router {
     if (pendingWatermark && activeId) {
       try {
         updatePairWatermark(activeId, pendingWatermark);
-        const deltaNote = `已自动同步桌面端新增 ${syncedDeltaCount} 条进展`;
+        const deltaNote = tr('delta', { count: syncedDeltaCount });
         note = note ? `${note}\n${deltaNote}` : deltaNote;
       } catch (e) {
         this.log(`[handoff] 推进水位线失败：${e.message || e}`);
@@ -1585,10 +1586,10 @@ export class Router {
       }
       if (uploaded) {
         await send(
-          `${truncate(out, 600)}\n\n（完整回复共 ${out.length} 字，已自动发为 ${path.basename(file)}；也可发 /last 查看全文）`,
+          tr('sentLong', { preview: truncate(out, 600), count: out.length, file: path.basename(file) }),
         );
       } else if (out.length > this.cfg.replyLimit) {
-        await send(truncate(out, this.cfg.replyLimit) + '\n全文：/last（或 /last file 以文件发送）');
+        await send(truncate(out, this.cfg.replyLimit) + tr('fullReply'));
       } else {
         await send(out);
       }
@@ -1600,7 +1601,7 @@ export class Router {
         p.lastOut = file;
         saveState();
       } catch {}
-      await send(truncate(out, this.cfg.replyLimit) + '\n全文：/last（或 /last file 以文件发送）');
+      await send(truncate(out, this.cfg.replyLimit) + tr('fullReply'));
     } else {
       await send(out);
     }
@@ -1684,7 +1685,7 @@ export class Router {
       const tick = () => {
         const s = Math.round((Date.now() - t0) / 1000);
         const base = say('progress', { t: fmtDur(s) });
-        const act = rec.activities?.length ? `\n· 最近：${rec.activities.join(' → ')}` : '';
+        const act = rec.activities?.length ? tr('activityLine', { activity: rec.activities.join(' → ') }) : '';
         send(base + act);
       };
       tick();
@@ -1693,13 +1694,13 @@ export class Router {
   }
 
   bindingText(p) {
-    if (!p.binding) return '当前没有绑定。先 /h 看列表。';
+    if (!p.binding) return tr('notBound');
     const b = p.binding;
     const extras = [];
-    if (b.model) extras.push(`模型=${b.model}`);
-    if (b.effort) extras.push(`强度=${b.effort}`);
+    if (b.model) extras.push(tr('chosenModel', { model: b.model }));
+    if (b.effort) extras.push(tr('chosenEffort', { effort: b.effort }));
     const extraStr = extras.length ? `（${extras.join(' · ')}）` : '';
-    return `绑定：${b.harness} · ${shortPath(b.cwd) || '?'} · ${shortId(b.id)}${extraStr}\n「${oneLine(b.title, 50)}」`;
+    return tr('binding', { engine: b.harness, cwd: shortPath(b.cwd) || '?', id: shortId(b.id), extraStr, title: oneLine(b.title, 50) });
   }
 
   async ccBusy(cfg, id) {
@@ -1717,12 +1718,12 @@ export class Router {
 
   busyText(item, a) {
     const state = a.state || a.status || '?';
-    const what = /working|busy/.test(state) ? '正在电脑上跑' : '还挂在电脑后台（已空闲）';
+    const what = /working|busy/.test(state) ? tr('foreground') : tr('idleBg');
     return (
-      `⚠ ${shortId(item.id)} ${what}，CC 不允许 resume 后台会话。\n` +
-      `推荐：/stopbg   停掉后台会话，然后直接发消息（一条线，不产生副本，会话不会丢）\n` +
-      `备选：/fork     用副本接着聊，原会话不动（之后两条线各写各的）\n` +
-      `也可以自己在电脑上执行：claude stop ${a.id || shortId(item.id)}`
+      tr('busyLead', { id: shortId(item.id), what }) +
+      tr('busyStop') +
+      tr('busyFork') +
+      tr('busyManual', { agentId: a.id || shortId(item.id) })
     );
   }
 }

@@ -240,7 +240,7 @@ const TOOLS = [
   },
   {
     name: 'relay_balance',
-    description: '查 DeepSeek API 余额（返回总额/赠送/充值）。',
+    description: '查余额与额度：返回 DeepSeek API 余额（总额/赠送/充值）以及已启用的 Antigravity (agy) 各模型池 5 小时/周剩余额度与重置时间。',
     inputSchema: { type: 'object', properties: {} },
   },
   {

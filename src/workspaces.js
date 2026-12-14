@@ -3,8 +3,7 @@
 // 它里面的 sessionIds 才是 UI 的分组依据，跟 cwd 无关。
 import fs from 'node:fs';
 import path from 'node:path';
-
-const WS_PATH = 'D:\\DSH-home\\storages\\workspace.json';
+import { DSH_WORKSPACE_PATH as WS_PATH } from './config.js';
 
 export function listWorkspaces() {
   try {

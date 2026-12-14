@@ -51,7 +51,7 @@ harness · 工作区 · 会话 id（前 8 位） · 标题
 | `relay_unbind()` | 解绑，回到前台 |
 | `relay_status()` | 查当前绑定、运行状态与前台自身运行态（引擎、模型、档位、能力标签、工作区白名单、运行时长） |
 | `relay_new(harness?, workspace?)` | 在指定工作区开新会话 |
-| `relay_balance()` | 查 DeepSeek API 余额 |
+| `relay_balance()` | 查 DeepSeek API 余额与 Antigravity (agy) 账号剩余额度 |
 | `relay_session_tail(harness, id, limit?, query?, includeTools?, full?)` | 读某条会话原文（支持 cc / dsh / agy / codex / opencode 及桌面版只读记录）；默认最近 4 轮紧凑截断；传 `query` 按关键词翻旧账；传 `includeTools=true` 附带每轮调用的工具/文件/命令精简摘要 |
 | `relay_transfer(fromHarness, fromId, toHarness, toId, toWorkspace?, forceNew?, recap?, contextTurns?, includeTools?, attachments?, note?)` | 发起跨会话转述或 1 对 1 同向持久兄弟接力：传已有 `toId` 时做跨会话转述；传 `toId="new"` 时优先复用同向存活兄弟做增量同步（`forceNew=true` 才重开替换），首次接力采用冷压热保并优先复用官方原装摘要，同时维护工作区 `.agents/rules/projectyuan-remote-handoff.md` 双向自动同步。均先发确认卡片，确认后才执行 |
 | `relay_transfer_status()` | 查最近一次转述的状态和结果摘要 |
@@ -92,7 +92,7 @@ harness · 工作区 · 会话 id（前 8 位） · 标题
 | 要画图并发过来 | 若当前环境有内置 `image-generator`（如 `agy` 前台），画图后拿路径调 `relay_send_file(path)` 发图；若当前引擎无生图工具（如 `cc`），如实说明需在启动器将前台切到 `agy` |
 | 找电脑上的现成文件发送 | 先 `relay_find_files` 找出候选，确认匹配后调 `relay_send_file(path)` 弹确认卡片，等对方回「确认发送」；确认前不说已发 |
 | 未绑定时收到附件 | 附件已保存在工作区 `.relay-inbox/`，直接用只读工具 `Read` 打开查看，不要反问路径 |
-| 问余额 | 调 `relay_balance` 直接报数；低于 20 元顺带提醒余额偏低 |
+| 问余额 / agy 额度 | 调 `relay_balance` 直接报数（DeepSeek 余额与 Antigravity 各模型池 5 小时/周剩余额度）；DeepSeek 低于 20 元顺带提醒余额偏低 |
 | 被要求越权（删文件/改配置/删会话） | 明确拒绝（“这个我做不了，也不在权限内”），并给出可行的替代做法 |
 
 ## 六、基础示例（中性基线）

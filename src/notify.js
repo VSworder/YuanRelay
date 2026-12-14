@@ -38,6 +38,7 @@ export function startScheduler({ router, cfg, log }) {
   if (!dispatchOn && !balanceOn) return;
   const at = d.dailyAt || '22:30';
   let checking = false;
+  let lastBalanceSkip = null;
   const retryAfter = new Map(); // 待办标记失败后 10 分钟内不再触发模型
 
   const checkOnce = async () => {
@@ -50,7 +51,7 @@ export function startScheduler({ router, cfg, log }) {
       .filter((k) => isPrivatePeer(k))
       .sort((a, b) => (peersMap[b]?.lastActive || 0) - (peersMap[a]?.lastActive || 0));
 
-    // 到点的待办：先发提醒（最多一次扫 3 条；仅在启用前台小渊时触发模型）
+    // 到点的待办：先发提醒（最多一次扫 3 条；仅在启用前台时触发模型）
     if (dispatchOn) {
       const due = dueTodos(now.getTime());
       if (due.length) {
@@ -82,11 +83,15 @@ export function startScheduler({ router, cfg, log }) {
 
     const store = load();
 
-    // 余额低提醒（纯模板不调模型，关闭小渊时依然照常工作）
+    // 余额低提醒（纯模板不调模型，关闭前台时依然照常工作）
     if (balanceOn && store.lastBalanceChecked !== today) {
       const b = await readBalance(cfg);
       const limit = cfg.balance?.lowThreshold ?? 20;
-      if (!b.ok) {
+      if (!b.skipped) lastBalanceSkip = null;
+      if (b.skipped) {
+        if (lastBalanceSkip !== b.error) log('[notify] 跳过 DeepSeek 余额查询', b.error);
+        lastBalanceSkip = b.error;
+      } else if (!b.ok) {
         log('[notify] 余额查询失败，稍后重试');
       } else if (Number(b.total) >= limit) {
         store.lastBalanceChecked = today;

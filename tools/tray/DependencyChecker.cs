@@ -912,7 +912,7 @@ namespace ProjectYuanTray
             var item = new CheckItem
             {
                 Key = "balance",
-                Name = "余额 API Key (可选)",
+                Name = I18n.T("DeepSeek 余额查询（可选）", "DeepSeek balance (optional)"),
                 Required = false,
                 CanBrowse = true,
                 Enabled = cfg == null || cfg.BalanceEnabled
@@ -928,37 +928,39 @@ namespace ProjectYuanTray
             if (cfg != null && !cfg.BalanceEnabled)
             {
                 item.Status = CheckStatus.Disabled;
-                item.Detail = "余额查询已关闭";
+                item.Detail = I18n.T("DeepSeek 余额查询已关闭", "DeepSeek balance checks are off.");
                 return item;
             }
 
+            item.Status = CheckStatus.Warn;
+            if (cfg != null && cfg.BalanceEndpoint != null && cfg.BalanceEndpoint != "https://api.deepseek.com/user/balance")
+            {
+                item.Detail = I18n.T("仅支持 DeepSeek 官方余额接口。", "Only the official DeepSeek balance endpoint is supported.");
+                return item;
+            }
             if (!File.Exists(settingsPath))
             {
-                item.Status = CheckStatus.Warn;
-                item.Detail = "未找到 settings.json（不影响启动，仅 /余额 不可用）| " + settingsPath;
+                item.Detail = I18n.T("未找到 settings.json，跳过 DeepSeek 余额查询。", "No settings.json found. Skipping DeepSeek balance checks.") + " | " + settingsPath;
                 return item;
             }
-
             try
             {
-                var d = JsonUtil.ReadDict(settingsPath);
-                var env = JsonUtil.GetDict(d, "env");
-                string key = JsonUtil.GetString(env, "ANTHROPIC_AUTH_TOKEN", "");
-                if (!string.IsNullOrWhiteSpace(key))
-                {
-                    item.Status = CheckStatus.Ok;
-                    item.Detail = "已检测到 ANTHROPIC_AUTH_TOKEN | " + settingsPath;
-                }
+                var env = JsonUtil.GetDict(JsonUtil.ReadDict(settingsPath), "env");
+                string provider = JsonUtil.GetString(env, "ANTHROPIC_BASE_URL", "").Trim();
+                object token;
+                if (!System.Text.RegularExpressions.Regex.IsMatch(provider, @"^(?i:https://api\.deepseek\.com(?::443)?(?:/anthropic)?/?)\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                    item.Detail = I18n.T("服务地址未明确指向官方 DeepSeek，已跳过余额查询。", "No official DeepSeek provider configured. Skipping balance checks.");
+                else if (env == null || !env.TryGetValue("ANTHROPIC_AUTH_TOKEN", out token) || !(token is string) || !System.Text.RegularExpressions.Regex.IsMatch((string)token, @"^\S+\z"))
+                    item.Detail = I18n.T("未配置有效的 ANTHROPIC_AUTH_TOKEN。", "No valid ANTHROPIC_AUTH_TOKEN configured.");
                 else
                 {
-                    item.Status = CheckStatus.Warn;
-                    item.Detail = "文件存在，但未找到 env.ANTHROPIC_AUTH_TOKEN | " + settingsPath;
+                    item.Status = CheckStatus.Ok;
+                    item.Detail = I18n.T("已检测到 DeepSeek 服务地址和令牌", "DeepSeek provider and token detected") + " | " + settingsPath;
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                item.Status = CheckStatus.Warn;
-                item.Detail = "settings.json 解析失败：" + ex.Message;
+                item.Detail = I18n.T("无法读取或解析 settings.json。", "Cannot read or parse settings.json.");
             }
             return item;
         }

@@ -5,7 +5,7 @@
 .DESCRIPTION
   Nothing proprietary is bundled except node.exe. Everything else is discovered:
   Claude Code CLI (required), DSH, Antigravity, and a listening OneBot endpoint.
-  The API key is read from your existing Claude Code settings when possible.
+  Balance checks require an explicit DeepSeek provider in Claude Code settings.
   No personal data (memory, sessions, tokens) is shipped; this script creates empty ones.
 #>
 [CmdletBinding()]
@@ -92,9 +92,17 @@ try {
 } catch {}
 
 $ccSettings = Join-Path $CcHome 'settings.json'
-$key = $null
-if (Test-Path $ccSettings) {
-  try { $key = (Get-Content $ccSettings -Raw | ConvertFrom-Json).env.ANTHROPIC_AUTH_TOKEN } catch {}
+$hasDeepSeek = $false
+if (Test-Path -LiteralPath $ccSettings) {
+  try {
+    $profileEnv = (Get-Content -LiteralPath $ccSettings -Raw -Encoding UTF8 | ConvertFrom-Json).env
+    $hasDeepSeek = ($profileEnv.ANTHROPIC_BASE_URL -is [string]) -and
+      ($profileEnv.ANTHROPIC_BASE_URL.Trim() -match '^https://api\.deepseek\.com(?::443)?(?:/anthropic)?/?$') -and
+      ($profileEnv.ANTHROPIC_AUTH_TOKEN -is [string]) -and
+      ($profileEnv.ANTHROPIC_AUTH_TOKEN -match '^\S+\z')
+  } catch {
+    Write-Warning 'Cannot parse Claude Code settings. Skipping DeepSeek balance detection.'
+  }
 }
 
 Write-Host ''
@@ -107,7 +115,7 @@ Write-Host ('  agy         : ' + ($(if ($agy) { $agy } else { 'not found (option
 Write-Host ('  codex       : ' + ($(if ($codex) { $codex + ' (beta)' } else { 'not found (optional, beta)' })))
 Write-Host ('  opencode    : ' + ($(if ($opencode) { $opencode } else { 'not found (optional)' })))
 Write-Host ('  onebot      : ' + ($(if ($onebotUp) { "listening on 127.0.0.1:$onebotPort" } else { 'not listening (optional)' })))
-Write-Host ('  api key     : ' + ($(if ($key) { 'found in ' + $ccSettings } else { 'not found (optional, only for /余额)' })))
+Write-Host ('  balance     : ' + ($(if ($hasDeepSeek) { 'DeepSeek configured' } else { 'DeepSeek unavailable (optional)' })))
 Write-Host ''
 
 if ($Check) { return }
@@ -127,7 +135,6 @@ if ((Test-Path $configPath) -and -not $Force) {
   try { $existing = Get-Content $configPath -Raw | ConvertFrom-Json } catch {}
 }
 
-if (-not $key) { $key = Read-Host 'DeepSeek API key for /余额 (optional, press Enter to skip)' }
 $qqDefault = ''
 if ($existing.onebot.allowUsers) { $qqDefault = (@($existing.onebot.allowUsers) -join ',') }
 $qq = Read-Host ("Your QQ number(s), comma separated" + $(if ($qqDefault) { " [$qqDefault]" } else { '' }))
@@ -229,7 +236,7 @@ $cfg = [ordered]@{
     allowedRoots   = @()
   }
   balance           = [ordered]@{
-    enabled        = [bool](-not [string]::IsNullOrWhiteSpace($key))
+    enabled        = $hasDeepSeek
     settingsPath   = $ccSettings
     endpoint       = 'https://api.deepseek.com/user/balance'
     lowThreshold   = 20
