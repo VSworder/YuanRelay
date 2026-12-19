@@ -33,6 +33,8 @@ namespace ProjectYuanTray
         public ChannelHealth Discord { get; set; }
         public ChannelHealth Telegram { get; set; }
         public int RunningCount { get; set; }
+        public bool DesktopEnabled { get; set; }
+        public bool DesktopConnected { get; set; }
         public bool DispatchEnabled { get; set; }
         public string DispatchHarness { get; set; }
         public string Error { get; set; }
@@ -239,6 +241,8 @@ namespace ProjectYuanTray
                             info.Pid = JsonUtil.GetInt(dict, "pid", 0);
                             info.UptimeSec = JsonUtil.GetInt(dict, "uptimeSec", 0);
                             info.RunningCount = JsonUtil.GetInt(dict, "runningCount", 0);
+                            info.DesktopEnabled = JsonUtil.GetBool(dict, "desktopEnabled", false);
+                            info.DesktopConnected = JsonUtil.GetBool(dict, "desktopConnected", false);
                             info.DispatchEnabled = JsonUtil.GetBool(dict, "dispatchEnabled", true);
                             info.DispatchHarness = JsonUtil.GetString(dict, "dispatchHarness", "cc");
                             var ob = JsonUtil.GetDict(dict, "onebot");

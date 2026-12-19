@@ -20,7 +20,7 @@ import {
   computeWatermark,
   updatePairWatermark,
 } from './handoff.js';
-import { harnesses } from './harnesses/index.js';
+import { harnesses, describeRelay } from './harnesses/index.js';
 import { loadDispatch, isDispatchSessionId, buildSelfMeta } from './dispatch.js';
 import { systemHealth } from './sysinfo.js';
 import { execFile } from 'node:child_process';
@@ -402,9 +402,19 @@ export function startControl({
       res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(obj));
     };
+    if (req.method === 'POST' && req.url === '/agy-desktop') {
+      const result = cfg.agy?.desktopRelay?.enabled === true && router.desktop?.poll(token, req.headers);
+      if (result && req.headers['x-yuan-action'] === 'claim') router.desktop.lastPoll = Date.now();
+      return result ? reply(200, result) : reply(403, { error: 'forbidden' });
+    }
     if (!safeTokenEqual(req.headers['x-control-token'], token)) return reply(403, { error: 'forbidden' });
 
     const url = new URL(req.url, 'http://127.0.0.1');
+
+    if (url.pathname === '/capabilities') {
+      if (req.method !== 'GET') return reply(405, { error: 'GET required' });
+      return reply(200, describeRelay(cfg));
+    }
 
     if (url.pathname === '/health') {
       const ob =
@@ -433,6 +443,8 @@ export function startControl({
         onebot: ob,
         channels,
         runningCount: router?.running?.size || 0,
+        desktopEnabled: cfg.agy?.desktopRelay?.enabled === true,
+        desktopConnected: cfg.agy?.desktopRelay?.enabled === true && Boolean(router?.desktop?.connected),
         dispatchEnabled: Boolean(dispatchEnabled),
         dispatchHarness: cfg.dispatch?.harness || 'cc',
       });
@@ -474,6 +486,7 @@ export function startControl({
         const host = await systemHealth().catch(() => null);
         return reply(200, {
           binding: p.binding || null,
+          desktopAccess: router.desktop?.access?.(cfg.agy, peerId, p.binding),
           running: running?.label || null,
           recentActivities: running?.activities || [],
           self: buildSelfMeta(cfg),
@@ -533,6 +546,7 @@ export function startControl({
             cwdExact: x.cwdExact !== false,
             title: x.title,
             readOnly: Boolean(x.readOnly),
+            desktopAccess: router.desktop?.access?.(cfg.agy, peerId, x),
             ...(x.source ? { source: x.source } : {}),
             ...(pair
               ? {
@@ -580,28 +594,14 @@ export function startControl({
         }
         if (!found.item) return reply(404, { error: 'session not found', harness: hid, id: want });
         const hit = found.item;
-        if (hit.readOnly) {
-          return reply(400, {
-            error:
-              tr('readOnlyBind'),
-            readOnly: true,
-          });
-        }
-        const p = peer(peerId);
-        router.bumpEpoch(p);
-        p.binding = {
-          harness: hit.harness,
-          id: hit.id,
-          cwd: hit.cwd,
-          title: hit.title,
-          boundAt: Date.now(),
-          ...(hit.file ? { file: hit.file } : {}),
-          ...(hit.configDir ? { configDir: hit.configDir } : {}),
-        };
-        p.pending = null;
-        p.forkNext = false;
-        saveState();
-        return reply(200, { ok: true, binding: p.binding });
+        const desktopAccess = router.desktop?.access?.(cfg.agy, peerId, hit);
+        if ((hit.readOnly || hit.source === 'desktop') && !desktopAccess?.authorized)
+          return reply(400, { error: tr('readOnlyBind'), readOnly: true, desktopAccess });
+        if (desktopAccess && want !== hit.id)
+          return reply(400, { error: tr('desktopFullId') });
+        const binding = await router.bindListed(peerId, hit);
+        if (!binding) return reply(403, { error: tr('readOnlyBind'), readOnly: true });
+        return reply(200, { ok: true, binding, desktopAccess: router.desktop?.access?.(cfg.agy, peerId, binding) });
       }
 
       if (url.pathname === '/transfer_status') {

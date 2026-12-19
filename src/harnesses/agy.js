@@ -216,7 +216,14 @@ function extractFirstRequestTitle(file) {
   return '';
 }
 
-export async function listDesktopBrain(cfg, cliIdSet = new Set()) {
+// Write access requires a current App index match, never a remembered handoff path.
+export async function desktopWorkspace(cfg, id) {
+  const root = cfg?.desktopBrainDir ? path.dirname(cfg.desktopBrainDir) : path.join(os.homedir(), '.gemini', 'antigravity');
+  const db = cfg?.desktopSummaryDb ?? path.join(root, 'conversation_summaries.db');
+  return (await loadSummaryIndex(db)).get(id)?.cwd || null;
+}
+
+export async function listDesktopBrain(cfg, cliIdSet = new Set(), indexedOnly = false) {
   if (cfg?.includeDesktop === false) return [];
   const defaultRoot = path.join(os.homedir(), '.gemini', 'antigravity');
   const brainDir = cfg?.desktopBrainDir || path.join(defaultRoot, 'brain');
@@ -250,6 +257,7 @@ export async function listDesktopBrain(cfg, cliIdSet = new Set()) {
     }
     if (!st.isFile() || st.size === 0) continue;
     const meta = summaryMap.get(id);
+    if (indexedOnly && !meta?.cwd) continue;
     const title = meta?.title || extractFirstRequestTitle(file) || '(Antigravity 桌面版会话)';
     // 精准工作区硬制度：第一顺位官方 SQLite；若未来 DB 改格式读空，回退 data/handoffs/index.json 本地已确认锚定
     let exactCwd = meta?.cwd || null;
@@ -265,6 +273,7 @@ export async function listDesktopBrain(cfg, cliIdSet = new Set()) {
       title,
       cwd: exactCwd,
       cwdExact: Boolean(exactCwd),
+      desktopIndexed: Boolean(meta?.cwd),
       mtime: st.mtimeMs,
       source: 'desktop',
       readOnly: true,

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 入口：加载配置 → 起控制台 → （可选）起 OneBot。
-import { loadConfig, checkPaths, DATA_DIR } from './config.js';
+import { loadConfig, checkPaths, DATA_DIR, CONFIG_PATH } from './config.js';
 import path from 'node:path';
 import { loadState, getState, saveState } from './state.js';
 import { Router } from './router.js';
@@ -81,6 +81,20 @@ for (const hid of harnessIds) {
 }
 
 const router = new Router({ cfg, log });
+// Keep the same agy object so in-flight jobs see a revoked grant before forwarding a reply.
+// Other launcher settings (including channel and engine changes) still follow normal restart rules.
+if (!consoleOnly && cfg.agy?.enabled) {
+  fs.watchFile(CONFIG_PATH, { interval: 750, persistent: false }, () => {
+    try {
+      const current = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')).agy;
+      cfg.agy.desktopRelay = current?.enabled === true && current.includeDesktop !== false
+        ? current.desktopRelay : undefined;
+    } catch {
+      cfg.agy.desktopRelay = undefined;
+      log('[desktop] config unreadable, desktop access suspended');
+    }
+  });
+}
 let controlHandle = null;
 let onebotHandle = null;
 let telegramHandle = null;

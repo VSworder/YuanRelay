@@ -168,9 +168,9 @@ export function startTelegram({ router, cfg, log }) {
     if (!text && !attachments.length) return;
     if (skipped.length) await send(`⚠ 部分附件未接收：${skipped.join('；')}`);
 
-    log(`[telegram] ${peerId} ← ${text.slice(0, 60)}${attachments.length ? ` [+${attachments.length} 附件]` : ''}`);
+    log(`[telegram] ${peerId} ← ${router.isDesktopBound?.(peerId) ? '[App]' : text.slice(0, 60)}${attachments.length ? ` [+${attachments.length} 附件]` : ''}`);
     try {
-      await router.handle(peerId, text, send, attachments);
+      await router.handle(peerId, text, send, attachments, msg.message_id);
     } catch (e) {
       log('[telegram] 处理异常', e?.stack || String(e));
       try {

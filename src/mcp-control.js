@@ -69,7 +69,7 @@ const TOOLS = [
   {
     name: 'relay_list_sessions',
     description:
-      '列出或搜索会话（按最近活跃排序）。harness 取 cc / dsh / agy / codex / opencode；不传 harness 且无筛选时只回各家条数；传 query 或 workspace 且不传 harness 时会跨全部已启用引擎联合搜索。agy 列表同时包含 Antigravity 桌面版只读记录（带 readOnly: true，不可直接 bind，可作为分支接力来源）。',
+      '列出或搜索会话，按最近活跃排序。不传 harness 时默认只计数，有 query 或 workspace 时跨引擎搜索。agy 桌面项保留 readOnly，只有 desktopAccess.authorized=true 可用完整 id 绑定原会话。connected 表示近期连接，pending 表示在途或待核对。pairedBranch 是独立分支，须用户明确选择。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -83,7 +83,7 @@ const TOOLS = [
   {
     name: 'relay_bind',
     description:
-      '把当前用户绑定到某条会话。必须先 list 拿到 id；绑定后用户的消息会直达该会话。注意：readOnly=true 的桌面版只读会话禁止直接绑定，需改用 relay_transfer(toId="new") 拉起分支接力。',
+      '只在用户明确要切换时，先 list 再用完整 id 绑定。桌面原会话要求 desktopAccess.authorized=true，绑定只切换目标，下一条纯文本才作为本人发言。离线或有待核对项要说明，失败不能自行改走分支。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -96,7 +96,7 @@ const TOOLS = [
   {
     name: 'relay_transfer',
     description:
-      '发起跨会话转述或分支接力：1) toId 为已有会话 id 时，把源会话前情提要与最近回答转给目标会话；2) toId="new" 时启动「分支接力」（冷压热保无损打包源会话上下文，默认优先同 harness 建 1 对 1 持久兄弟，例如 agy 桌面版优先接力到 agy CLI，仅在用户明确指定或源引擎不可用时换其他引擎；在目标引擎新开或复用兄弟并自动绑定，同时向工作区写入 .agents/rules/projectyuan-remote-handoff.md 方便桌面端自动同步）。均会先发确认卡片，用户回「确认转述」后才执行。',
+      '仅用户明确选择转述或分支接力时调用，不用于桌面原会话续聊。1) toId 为已有会话 id 时，把源会话前情提要与最近回答转给目标会话；2) toId="new" 时启动「分支接力」（冷压热保无损打包源会话上下文，默认优先同 harness 建 1 对 1 持久兄弟，例如 agy 桌面版优先接力到 agy CLI，仅在用户明确指定或源引擎不可用时换其他引擎；在目标引擎新开或复用兄弟并自动绑定，同时向工作区写入 .agents/rules/projectyuan-remote-handoff.md 方便桌面端自动同步）。均会先发确认卡片，用户回「确认转述」后才执行。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -223,7 +223,7 @@ const TOOLS = [
   {
     name: 'relay_status',
     description:
-      '查看当前绑定、是否正在跑任务（含最近工具操作）、前台自身运行态（引擎/模型/档位/能力/白名单）以及本机健康快照（CPU/内存/磁盘/电源/高占用进程）。',
+      '查看当前绑定及 desktopAccess、是否正在跑任务（含最近工具操作，等待工具结果不能推断为待审批）、前台自身运行态（引擎/模型/档位/能力/白名单）以及本机健康快照（CPU/内存/磁盘/电源/高占用进程）。',
     inputSchema: { type: 'object', properties: {} },
   },
   {

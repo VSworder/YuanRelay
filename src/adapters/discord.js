@@ -184,9 +184,9 @@ export function startDiscord({ router, cfg, log }) {
     if (!text && !attachments.length) return;
     if (skipped.length) await send(`⚠ 部分附件未接收：${skipped.join('；')}`);
 
-    log(`[discord] ${peerId} ← ${text.slice(0, 60)}${attachments.length ? ` [+${attachments.length} 附件]` : ''}`);
+    log(`[discord] ${peerId} ← ${router.isDesktopBound?.(peerId) ? '[App]' : text.slice(0, 60)}${attachments.length ? ` [+${attachments.length} 附件]` : ''}`);
     try {
-      await router.handle(peerId, text, send, attachments);
+      await router.handle(peerId, text, send, attachments, d.id);
     } catch (e) {
       log('[discord] 处理异常', e?.stack || String(e));
       try {

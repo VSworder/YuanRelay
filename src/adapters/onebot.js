@@ -111,7 +111,8 @@ export function startOneBot({ router, cfg, log }) {
   }
 
   async function sendTo(event, text) {
-    if (!ws || ws.readyState !== 1) return;
+    if (!ws || ws.readyState !== 1) return false;
+    let delivered = true;
     const chunks = splitForQQ(text);
     for (let i = 0; i < chunks.length; i++) {
       const part = chunks[i];
@@ -135,9 +136,11 @@ export function startOneBot({ router, cfg, log }) {
         }
         if (i + 1 < chunks.length) await new Promise((r) => setTimeout(r, 200));
       } catch (e) {
+        delivered = false;
         log(`[onebot] 发送文本失败（段 ${i + 1}/${chunks.length}）：${e.message || e}`);
       }
     }
+    return delivered;
   }
 
   /** 发本地图片（等待 NapCat 返回确认，失败抛错供上层感知） */
@@ -342,10 +345,10 @@ export function startOneBot({ router, cfg, log }) {
       }
     }
 
-    log(`[onebot] ${peerId} ← ${text.slice(0, 60)}${attachments.length ? ` [+${attachments.length} 附件]` : ''}`);
+    log(`[onebot] ${peerId} ← ${router.isDesktopBound?.(peerId) ? '[App]' : text.slice(0, 60)}${attachments.length ? ` [+${attachments.length} 附件]` : ''}`);
 
     try {
-      await router.handle(peerId, text, send, attachments);
+      await router.handle(peerId, text, send, attachments, data.message_id);
     } catch (e) {
       log('[onebot] 处理异常', e?.stack || String(e));
       await send(`⚠ 接线员内部错误：${e.message || e}`);

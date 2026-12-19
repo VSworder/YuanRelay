@@ -11,7 +11,7 @@ export async function acpRun(cfg, { sessionId, cwd, text, fresh, signal, onActiv
   const node = cfg.nodePath || process.execPath;
   const profile = cfg.acpProfile || 'acp';
   const workdir = cwd || cfg.defaultCwd;
-  const permission = cfg.acpPermission || 'allow';
+  const permission = cfg.acpPermission ?? 'deny';
 
   const child = spawn(node, [cfg.binJs, '--profile', profile], {
     cwd: workdir,
@@ -42,16 +42,20 @@ export async function acpRun(cfg, { sessionId, cwd, text, fresh, signal, onActiv
   }
 
   function answerPermission(msg) {
-    const opts = msg.params?.options || [];
-    const pick =
-      permission === 'deny'
-        ? opts.find((o) => o.kind === 'reject_once') || opts.find((o) => o.kind === 'reject_always')
-        : opts.find((o) => o.kind === 'allow_once') || opts.find((o) => o.kind === 'allow_always');
-    write({
-      jsonrpc: '2.0',
-      id: msg.id,
-      result: { outcome: { outcome: 'selected', optionId: pick?.optionId ?? opts[0]?.optionId } },
-    });
+    const options = msg.params?.options;
+    const kind = permission === 'deny' ? 'reject_once' : permission === 'allow' ? 'allow_once' : null;
+    let outcome = { outcome: 'cancelled' };
+    // Never substitute a persistent grant, the opposite choice or the first item.
+    if (kind && !signal?.aborted && Array.isArray(options)) {
+      const matches = options.filter(o => o?.kind === kind);
+      const id = matches[0]?.optionId;
+      if (matches.length === 1 && typeof id === 'string' && id.trim() &&
+          options.filter(o => o?.optionId === id).length === 1) {
+        outcome = { outcome: 'selected', optionId: id };
+      }
+    }
+    if (outcome.outcome === 'cancelled') stderr += '\nDSH ACP permission cancelled: no unambiguous one-time decision or run aborted.';
+    write({ jsonrpc: '2.0', id: msg.id, result: { outcome } });
   }
 
   rl.on('line', (line) => {

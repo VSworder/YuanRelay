@@ -20,7 +20,7 @@ using Microsoft.Win32;
 
 namespace ProjectYuanTray
 {
-    internal sealed class MainWindow : Window
+    internal sealed partial class MainWindow : Window
     {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegisterWindowMessage(string lpString);
@@ -889,6 +889,7 @@ namespace ProjectYuanTray
                 engGrid.Children.Add(tile);
             }
             engStack.Children.Add(engGrid);
+            engStack.Children.Add(BuildDesktopEntry());
             engCard.Child = engStack;
             stack.Children.Add(engCard);
 
@@ -2908,6 +2909,7 @@ namespace ProjectYuanTray
                 string token = _store.GetEffectiveControlToken(_relayCfg);
                 HealthInfo health = await RelayClient.GetHealthAsync(ctrlPort, token);
                 _lastHealth = health;
+                UpdateDesktopSummary(health);
 
                 _tbProtoAddr.Text = I18n.T("地址：", "Endpoint: ") + (_settings.WsUrl ?? "ws://127.0.0.1:3001");
                 if (portOpen)

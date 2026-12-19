@@ -447,7 +447,7 @@ function Get-MonitorList {
 # ---------------------------------------------------------------------------
 
 if ($Mode -eq 'list') {
-    $monitors = Get-MonitorList
+    $monitors = @(Get-MonitorList)
     $windows = [ShotNative]::EnumerateWindows()
     $fg = [ShotNative]::GetForeground()
 

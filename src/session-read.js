@@ -512,9 +512,62 @@ function extractCodexContent(content) {
     .trim();
 }
 
-function readCodexDetailed(file, { includeTools = false, maxBytes = CC_TAIL_BYTES } = {}) {
-  const st = fs.statSync(file);
-  const text = readTailUtf8(file, maxBytes);
+// Keep one end offset even if Codex appends more events while we scan.
+// Only ordinary tails grow. Search and full reads already have explicit budgets.
+function readCodexDetailed(file, { includeTools, maxBytes, expandTo = maxBytes }) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const fileBytes = fs.fstatSync(fd).size;
+    const cap = Math.min(fileBytes, Math.floor(expandTo));
+    let buf = Buffer.alloc(0);
+    let size = Math.min(cap, Math.floor(maxBytes));
+    for (;;) {
+      const next = Buffer.allocUnsafe(size);
+      const extra = size - buf.length;
+      if (extra && fs.readSync(fd, next, 0, extra, fileBytes - size) !== extra) {
+        return { ok: false, error: 'Codex 转录读取不完整，请稍后重试。' };
+      }
+      buf.copy(next, extra);
+      buf = next;
+      const result = parseCodexWindow(buf.toString('utf8'), includeTools);
+      if (result.turns.length) return { ok: true, turns: result.turns };
+      if (size < cap) {
+        size = Math.min(cap, size * 2);
+        continue;
+      }
+      if (size < fileBytes) {
+        return {
+          ok: false, code: 'HISTORY_WINDOW_EXHAUSTED', fileBytes, windowBytes: size,
+          error: `Codex 转录末尾 ${size} 字节内未找到对话，前面仍有未读取的记录。`,
+        };
+      }
+      const { observedKeys, hasUnknown } = result;
+      if (fileBytes >= SCHEMA_MISMATCH_MIN_BYTES && hasUnknown) {
+        return {
+          ok: false, schemaMismatch: true, fileBytes, observedKeys,
+          error: buildSchemaMismatchError('codex', fileBytes, observedKeys),
+        };
+      }
+      if (fileBytes >= SCHEMA_MISMATCH_MIN_BYTES) {
+        return { ok: false, code: 'HISTORY_NO_DIALOGUE', fileBytes, error: 'Codex 转录中尚无可读的对话消息。' };
+      }
+      return { ok: true, turns: [] };
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+const CODEX_NON_DIALOGUE = new Set([
+  'session_meta', 'turn_context', 'token_usage_record', 'thread_settings_applied', 'world_state', 'compacted',
+  'response_item:reasoning', 'response_item:function_call', 'response_item:function_call_output',
+  'response_item:custom_tool_call', 'response_item:custom_tool_call_output', 'response_item:web_search_call',
+  'event_msg:token_count', 'event_msg:task_started', 'event_msg:task_complete', 'event_msg:turn_aborted',
+  'event_msg:item_started', 'event_msg:item_completed', 'event_msg:agent_reasoning', 'event_msg:exec_command_end',
+]);
+
+function parseCodexWindow(text, includeTools) {
+  let hasUnknown = false;
   const responseTurns = [];
   const eventTurns = [];
   let pendingTools = [];
@@ -522,11 +575,16 @@ function readCodexDetailed(file, { includeTools = false, maxBytes = CC_TAIL_BYTE
   const observedKeys = new Set();
 
   for (const line of text.split('\n')) {
-    if (!line || line[0] !== '{') continue;
+    if (!line.trim()) continue;
     let o;
     try {
       o = JSON.parse(line);
     } catch {
+      hasUnknown = true;
+      continue;
+    }
+    if (!o || typeof o !== 'object') {
+      hasUnknown = true;
       continue;
     }
     if (observedKeys.size < 24) {
@@ -535,10 +593,19 @@ function readCodexDetailed(file, { includeTools = false, maxBytes = CC_TAIL_BYTE
     }
     const at = o.timestamp || null;
     const pl = o.payload && typeof o.payload === 'object' ? o.payload : {};
+    const kind = o.type === 'response_item' || o.type === 'event_msg' ? `${o.type}:${pl.type}` : o.type;
+    if (kind === 'response_item:message') {
+      if (!['user', 'assistant', 'developer', 'system'].includes(pl.role)) hasUnknown = true;
+    } else if (kind === 'event_msg:user_message' || kind === 'event_msg:agent_message') {
+      if (typeof pl.message !== 'string') hasUnknown = true;
+    } else if (!CODEX_NON_DIALOGUE.has(kind)) {
+      hasUnknown = true;
+    }
 
     if (o.type === 'response_item') {
       if (pl.type === 'message' && pl.role === 'user') {
         const t = extractCodexContent(pl.content);
+        if (!t) hasUnknown = true;
         if (!t || CODEX_SKIP_PREFIXES.some((p) => t.startsWith(p))) continue;
         if (includeTools && pendingTools.length) {
           attachTrailingTools(responseTurns, pendingTools, lastToolAt);
@@ -548,6 +615,7 @@ function readCodexDetailed(file, { includeTools = false, maxBytes = CC_TAIL_BYTE
         responseTurns.push({ role: 'user', text: t, at });
       } else if (pl.type === 'message' && pl.role === 'assistant') {
         const t = extractCodexContent(pl.content);
+        if (!t) hasUnknown = true;
         if (!t) continue;
         const turn = { role: 'assistant', text: t, at };
         if (includeTools && pendingTools.length) {
@@ -576,17 +644,12 @@ function readCodexDetailed(file, { includeTools = false, maxBytes = CC_TAIL_BYTE
       }
     }
   }
-  if (includeTools && pendingTools.length) {
-    attachTrailingTools(responseTurns, pendingTools, lastToolAt);
-  }
+  // A tool-only placeholder must not hide an event_msg fallback or stop expansion.
   const turns = responseTurns.length ? responseTurns : eventTurns;
-  const schemaMismatch = st.size >= SCHEMA_MISMATCH_MIN_BYTES && turns.length === 0;
-  return {
-    turns,
-    fileBytes: st.size,
-    schemaMismatch,
-    observedKeys: [...observedKeys],
-  };
+  if (includeTools && pendingTools.length && turns.length) {
+    attachTrailingTools(turns, pendingTools, lastToolAt);
+  }
+  return { turns, hasUnknown, observedKeys: [...observedKeys] };
 }
 
 function readOpenCodeDetailed(dbPath, sessionId, { includeTools = false } = {}) {
@@ -749,16 +812,8 @@ export function readSessionTail(cfg, item, limit = MAX_TURNS, opts = {}) {
     } else if (hid === 'codex') {
       const file = item.file && fs.existsSync(item.file) ? item.file : findRolloutFile(cfg.codex, item.id);
       if (!file) return { ok: false, error: '找不到 codex 本地转录文件（rollout-*.jsonl）' };
-      const detailed = readCodexDetailed(file, { includeTools, maxBytes });
-      if (detailed.schemaMismatch) {
-        return {
-          ok: false,
-          schemaMismatch: true,
-          fileBytes: detailed.fileBytes,
-          observedKeys: detailed.observedKeys,
-          error: buildSchemaMismatchError('codex', detailed.fileBytes, detailed.observedKeys),
-        };
-      }
+      const detailed = readCodexDetailed(file, { includeTools, maxBytes, expandTo: CC_SEARCH_BYTES });
+      if (!detailed.ok) return detailed;
       allTurns = detailed.turns;
     } else if (hid === 'opencode') {
       const dbPath = resolveOpenCodeDbPath(cfg.opencode);
@@ -848,15 +903,7 @@ export function readFullTranscript(cfg, item, opts = {}) {
       if (!file) return { ok: false, error: '找不到 codex 本地转录文件（rollout-*.jsonl）' };
       sourceFile = file;
       const detailed = readCodexDetailed(file, { includeTools, maxBytes });
-      if (detailed.schemaMismatch) {
-        return {
-          ok: false,
-          schemaMismatch: true,
-          fileBytes: detailed.fileBytes,
-          observedKeys: detailed.observedKeys,
-          error: buildSchemaMismatchError('codex', detailed.fileBytes, detailed.observedKeys),
-        };
-      }
+      if (!detailed.ok) return detailed;
       turns = detailed.turns;
     } else if (hid === 'opencode') {
       const dbPath = resolveOpenCodeDbPath(cfg.opencode);

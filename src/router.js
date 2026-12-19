@@ -6,8 +6,9 @@ import { spawn } from 'node:child_process';
 import { OUT_DIR, patchDispatchConfig } from './config.js';
 import { peer, saveState } from './state.js';
 import { enqueue } from './queue.js';
+import { allowedDesktop, verifyDesktopBinding, DesktopBridge } from './agy-desktop.js';
 import { truncate, fmtTime, shortPath, shortId, oneLine, stripAnsi } from './util.js';
-import { harnesses, harnessIds, aliases } from './harnesses/index.js';
+import { harnesses, harnessIds, aliases, harnessCapabilities } from './harnesses/index.js';
 import { discoverCcModels } from './harnesses/cc.js';
 import { isGroupPeer, describeChannel } from './adapters/common.js';
 import { collect } from './harnesses/spawn-util.js';
@@ -79,6 +80,7 @@ function buildHelp(dispatchEnabled) {
     '',
     tr('helpTools'),
     tr('helpStatus'),
+    tr('helpApproval'),
     tr('helpStop'),
     tr('helpLast'),
     tr('helpClean'),
@@ -97,6 +99,8 @@ function fmtSize(n) {
 }
 
 export class Router {
+  desktop = new DesktopBridge();
+
   constructor({ cfg, log }) {
     this.cfg = cfg;
     this.log = log;
@@ -320,19 +324,34 @@ export class Router {
     return filterSelf(items);
   }
 
-  async handle(peerId, raw, send, attachments = []) {
+  isDesktopBound(peerId) {
+    return peer(peerId).binding?.source === 'desktop';
+  }
+
+  async handle(peerId, raw, send, attachments = [], messageId) {
     this.senders.set(peerId, send);
     this.touch(peerId);
     const p0 = peer(peerId);
     p0.lastGapMs = p0.lastActive ? Date.now() - p0.lastActive : null;
     p0.lastActive = Date.now();
     const text = String(raw ?? '').trim();
+    const boundText = p0.binding?.source === 'desktop' ? String(raw ?? '') : text;
     // 节奏信号：最近一分钟来了几条、多长；只给事实，不下"他在忙"的判断
     const nowMs = Date.now();
     p0.recent = (p0.recent || []).filter((x) => nowMs - x.t < 120000);
     p0.recent.push({ t: nowMs, len: text.length });
     if (p0.recent.length > 12) p0.recent = p0.recent.slice(-12);
     if (!text && !attachments.length) return send(tr('emptyMessage'));
+
+    // Keep approval queries out of the model, the desktop and unrelated confirmation queues.
+    if (/^\/(?:审批|批准|拒绝|approval|approve|deny|reject)(?:\s|$)/i.test(text)) {
+      if (attachments.length) return send(tr('commandAttachment'));
+      return this.cmdDesktopReview(peerId, send);
+    }
+    if (p0.binding?.source === 'desktop' && !attachments.length &&
+        /^(?:(?:批准|同意|拒绝|允许)(?:本次|一次)?|(?:本次|仅本次)(?:允许|批准)|确认|approve|reject|deny|confirm|yes|no)(?:\s+\S+)?[。.!！]?$/i.test(text) &&
+        this.desktop.pending(this.cfg.agy, peerId, p0.binding))
+      return this.cmdDesktopReview(peerId, send);
 
     // 有待确认的跨会话转述：确认/取消由 relay 直接处理，这条消息不进模型。
     // 回其他内容则取消转述，并照常把这条消息往下处理。
@@ -426,12 +445,12 @@ export class Router {
     }
 
     const m = text.match(/^\/([A-Za-z?]+)\s*([\s\S]*)$/);
-    if (!m) return this.toBound(peerId, text, send, attachments);
+    if (!m) return this.toBound(peerId, boundText, send, attachments, messageId);
 
     const name = m[1].toLowerCase();
     // 不认识的斜杠指令：绑定时原样转发给目标会话（/model、/compact 之类归它管）
     if (!KNOWN_COMMANDS.has(name)) {
-      if (p0.binding) return this.toBound(peerId, text, send, attachments);
+      if (p0.binding) return this.toBound(peerId, boundText, send, attachments, messageId);
       return send(tr('unknownCommand', { name }));
     }
     if (attachments.length) return send(tr('commandAttachment'));
@@ -459,7 +478,7 @@ export class Router {
     if (name === 'id') return this.cmdId(peerId, send);
 
     const hid = aliases[name];
-    if (hid) return rest ? this.cmdDirect(peerId, hid, rest, send) : this.cmdList(peerId, hid, send);
+    if (hid) return rest ? this.cmdDirect(peerId, hid, rest, send, messageId) : this.cmdList(peerId, hid, send);
 
     return send(tr('unknownCommandHint', { name }));
   }
@@ -519,6 +538,7 @@ export class Router {
       harness: hid,
       items: page.map((x) => ({
         harness: x.harness,
+        ...(x.desktopIndexed === false ? { desktopIndexed: false } : {}),
         id: x.id,
         cwd: x.cwd,
         title: x.title,
@@ -534,7 +554,7 @@ export class Router {
       const t = x.mtime ? fmtTime(x.mtime) : '  --   ';
       const proj = shortPath(x.cwd) || '?';
       const mark = x.readOnly
-        ? tr('readOnly')
+        ? (allowedDesktop(this.cfg.agy, peerId, x) ? ' [App]' : tr('readOnly'))
         : x.source === 'desktop-code'
           ? tr('desktopCode')
           : x.preset && (this.cfg.dsh?.transport || 'acp') === 'headless'
@@ -567,15 +587,32 @@ export class Router {
       return send(tr('badIndex', { count: p.lastList.items.length }));
     }
     const item = p.lastList.items[n - 1];
-    if (item.readOnly) {
-      return send(
-        tr('readOnlyNotice', { id: shortId(item.id) }) +
-          tr('branchHint'),
-      );
+    const binding = await this.bindListed(peerId, item);
+    if (!binding) return send(tr('readOnlyNotice', { id: shortId(item.id) }) + tr('branchHint'));
+    if (binding.source === 'desktop') {
+      const access = this.desktop.access(this.cfg.agy, peerId, binding);
+      return send(tr('desktopBound', { id: shortId(item.id) }) +
+        (access.pending ? tr('desktopPending') : !access.connected ? tr('desktopOffline') : ''));
     }
+    return send(
+      tr('bound', { harness: item.harness, cwd: shortPath(item.cwd) || '?', id: shortId(item.id), title: oneLine(item.title, 50) }),
+    );
+  }
+
+  // Both /u and the dispatcher use this path. Never turn a desktop ID into a CLI binding.
+  async bindListed(peerId, item) {
+    const p = peer(peerId);
+    const epoch = p.epoch;
+    const desktop = item.source === 'desktop';
+    if (desktop) {
+      if (!await verifyDesktopBinding(this.cfg.agy, peerId, item) || p.epoch !== epoch) return null;
+    } else if (item.readOnly) return null;
+    if (desktop && p.binding?.source === 'desktop' && p.binding.id === item.id &&
+        p.binding.cwd === item.cwd && !p.pending && !p.forkNext) return p.binding;
     this.bumpEpoch(p);
     p.binding = {
       harness: item.harness,
+      ...(desktop ? { source: 'desktop', readOnly: true } : {}),
       id: item.id,
       cwd: item.cwd,
       title: item.title,
@@ -586,9 +623,7 @@ export class Router {
     p.pending = null;
     p.forkNext = false;
     saveState();
-    return send(
-      tr('bound', { harness: item.harness, cwd: shortPath(item.cwd) || '?', id: shortId(item.id), title: oneLine(item.title, 50) }),
-    );
+    return p.binding;
   }
 
   // ---------- /new ----------
@@ -640,7 +675,9 @@ export class Router {
   async cmdFork(peerId, send) {
     const p = peer(peerId);
     if (!p.binding) return send(tr('bindForFork'));
-    if (p.binding.harness !== 'cc') return send(tr('noFork', { engine: p.binding.harness }));
+    if (!harnessCapabilities(p.binding.harness, this.cfg).includes('session.fork')) {
+      return send(tr('noFork', { engine: p.binding.harness }));
+    }
     this.bumpEpoch(p);
     p.forkNext = true;
     saveState();
@@ -701,7 +738,7 @@ export class Router {
     }
 
     const target = cmd === 'claude' ? 'cc' : cmd === 'antigravity' ? 'agy' : cmd;
-    if (target !== 'cc' && target !== 'agy') {
+    if (!harnessCapabilities(target, this.cfg).includes('dispatch.frontend')) {
       return send(tr('unsupportedDispatcher'));
     }
     if (!this.cfg[target]?.enabled) {
@@ -730,11 +767,12 @@ export class Router {
   async cmdModel(peerId, rest, send) {
     const p = peer(peerId);
     const slot = p.binding || p.pending;
+    if (slot?.source === 'desktop') return send('请在桌面原会话调整模型和推理强度。');
     if (!slot) {
       return send(tr('modelBind'));
     }
     const hid = slot.harness;
-    if (hid === 'dsh') {
+    if (!harnessCapabilities(hid, this.cfg).includes('model.select')) {
       return send(tr('dshPreset'));
     }
     const arg = String(rest || '').trim();
@@ -765,11 +803,12 @@ export class Router {
   async cmdEffort(peerId, rest, send) {
     const p = peer(peerId);
     const slot = p.binding || p.pending;
+    if (slot?.source === 'desktop') return send('请在桌面原会话调整模型和推理强度。');
     if (!slot) {
       return send(tr('effortBind'));
     }
     const hid = slot.harness;
-    if (hid !== 'cc' && hid !== 'codex') {
+    if (!harnessCapabilities(hid, this.cfg).includes('model.effort')) {
       return send(tr('unsupportedEffort', { hid }));
     }
     const arg = String(rest || '').trim();
@@ -898,11 +937,31 @@ export class Router {
     return send(lines.join('\n'));
   }
 
+  // Read-only navigation. A tool with no result is not proof of an approval prompt.
+  cmdDesktopReview(peerId, send) {
+    const b = peer(peerId).binding;
+    const access = this.desktop.access(this.cfg.agy, peerId, b);
+    if (!access?.authorized) return send(tr('desktopReviewUnavailable'));
+    const run = this.runsFor(peerId).find(r => r.desktop && r.key === 'agy:' + b.id);
+    const stage = run?.activities.at(-1);
+    const label = tr('desktopReviewScope', { project: shortPath(b.cwd), id: shortId(b.id) });
+    if (!run && !access.pending) return send(label + tr('desktopReviewIdle'));
+    const state = stage === '等待桌面审批' ? tr('desktopReviewExplicit')
+      : stage === '等待工具结果' ? tr('desktopReviewPossible') : tr('desktopReviewUnknown');
+    return send(label + state + tr('desktopReviewWhere'));
+  }
+
   // ---------- /s ----------
   async cmdStatus(peerId, send) {
     const p = peer(peerId);
     const lines = [this.bindingText(p)];
+    const access = this.desktop.access(this.cfg.agy, peerId, p.binding);
+    if (access && !access.authorized) lines.push(tr('desktopRevoked'));
+    else if (access && !access.connected) lines.push(tr('desktopOffline').trim());
     const runs = this.runsFor(peerId);
+    if (!runs.length && this.desktop.pending(this.cfg.agy, peerId, p.binding)) {
+      return this.runDesktop(peerId, p.binding, '', send, [], null, true);
+    }
     if (runs.length) {
       const head = runs[0];
       const secs = Math.round((Date.now() - head.since) / 1000);
@@ -932,6 +991,7 @@ export class Router {
       r.stopped = true;
       r.ac.abort();
     }
+    if (runs.some(r => r.desktop)) return send('已停止等待。已领取的消息可能仍在桌面执行，可用 /s 核对结果。');
     const label = runs[runs.length - 1].label;
     return send(tr('stopped', { label, queue: runs.length > 1 ? tr('stoppedQueue', { count: runs.length - 1 }) : '' }));
   }
@@ -1022,11 +1082,11 @@ export class Router {
   }
 
   // ---------- /<harness> <n> <text> ----------
-  async cmdDirect(peerId, hid, rest, send) {
+  async cmdDirect(peerId, hid, rest, send, messageId) {
     const m = rest.match(/^(\d+)\s+([\s\S]+)$/);
     if (!m) {
       const p = peer(peerId);
-      if (p.binding?.harness === hid && rest) return this.toBound(peerId, rest, send);
+      if (p.binding?.harness === hid && rest) return this.toBound(peerId, rest, send, [], messageId);
       return send(tr('directUsage', { engine: hid, id: hid }));
     }
     const n = parseInt(m[1], 10);
@@ -1035,6 +1095,7 @@ export class Router {
     if (!p.lastList || p.lastList.harness !== hid) return send(tr('showListFirst', { hid }));
     const item = p.lastList.items[n - 1];
     if (!item) return send(tr('badIndex', { count: p.lastList.items.length }));
+    if (allowedDesktop(this.cfg.agy, peerId, item)) return send(tr('desktopBindFirst', { n }));
     if (item.readOnly) {
       return send(
         tr('readOnlyDirect', { id: shortId(item.id) }) +
@@ -1044,8 +1105,69 @@ export class Router {
     return this.runOn(peerId, { ...item, harness: hid }, text, send, false);
   }
 
+  async runDesktop(peerId, item, text, send, attachments, messageId, checkOnly = false) {
+    if (attachments.length) return send('桌面原会话暂时只支持纯文本，附件和本条消息均未发送。');
+    if (!allowedDesktop(this.cfg.agy, peerId, item))
+      return send('原会话接续已关闭或未授权，未发送。可用 /u 0 解绑或手动接力。');
+    const key = 'agy:' + item.id;
+    const epoch = peer(peerId).epoch;
+    const current = () => peer(peerId).epoch === epoch && peer(peerId).binding === item;
+    const ac = new AbortController();
+    const rec = this.startRun(peerId, { key, label: 'Antigravity App · ' + shortId(item.id), ac });
+    rec.desktop = true;
+    const timer = setTimeout(() => ac.abort(), this.cfg.runTimeoutMs || 1800000);
+    const active = () => current() && !ac.signal.aborted;
+    const notify = async message => {
+      if (!active() || !allowedDesktop(this.cfg.agy, peerId, item)) return;
+      try { await send(message); } catch { this.log('[desktop] progress delivery failed'); }
+    };
+    const activity = (stage, urgent) => {
+      this.recordActivity(rec, stage);
+      if (urgent) {
+        rec.reviewHinted = true;
+        void notify(tr('desktopReviewExplicit') + tr('desktopReviewWhere'));
+      }
+    };
+    this.recordActivity(rec, '排队中');
+    let out;
+    try {
+      await enqueue(key, async () => {
+        if (!active()) return;
+        this.startProgress(rec, notify);
+        const deliver = async reply => {
+          if (!active()) throw new Error('binding changed');
+          if (await send(reply) === false) throw new Error('delivery failed');
+        };
+        if (this.desktop.pending(this.cfg.agy, peerId, item)) {
+          activity('核对上轮');
+          const restored = await this.desktop.recover(this.cfg.agy, peerId, item, active, async reply => {
+            const note = checkOnly ? '已找回上轮答复。' : '已找回上轮答复。本条新消息未发送，仍需要时请另发。';
+            await deliver(note + '\n' + reply);
+          });
+          if (restored) return;
+        }
+        if (checkOnly) {
+          out = '没有待核对的桌面投递。';
+          return;
+        }
+        await this.desktop.run(this.cfg.agy, peerId, item, text, active, { messageId, activity, deliver });
+      }, this.cfg.maxQueue || 3);
+    } catch (e) {
+      out = e.code === 'queue-full' ? '桌面会话队列已满，未发送。' :
+        e.code || e instanceof SyntaxError ? '桌面接续异常，请检查投递状态，勿重复发送。' : e.message;
+      if (!checkOnly && rec.activities.includes('核对上轮')) out = '本条消息未发送。' + out;
+    } finally {
+      clearTimeout(timer);
+      this.finish(rec);
+    }
+    if (!rec.stopped && current()) {
+      if (ac.signal.aborted) return send('桌面等待超时，已停止等待。可用 /s 核对结果，请勿重复投递。');
+      if (out) return send(out);
+    }
+  }
+
   // ---------- 发往当前绑定 ----------
-  async toBound(peerId, text, send, attachments = []) {
+  async toBound(peerId, text, send, attachments = [], messageId) {
     const p = peer(peerId);
     // 另一条消息正在开新会话：等它绑上来，把这条转给它，而不是另开一个
     if (this.pendingClaims.has(peerId)) {
@@ -1057,6 +1179,7 @@ export class Router {
         await new Promise((r) => setTimeout(r, 500));
         const b = peer(peerId).binding;
         if (b) {
+          if (b.source === 'desktop') return this.runDesktop(peerId, b, text, send, attachments, messageId);
           return this.runOn(
             peerId,
             {
@@ -1120,6 +1243,7 @@ export class Router {
       return send(tr('noSession'));
     }
     const b = p.binding;
+    if (b.source === 'desktop') return this.runDesktop(peerId, b, text, send, attachments, messageId);
     const fork = !!p.forkNext;
     return this.runOn(
       peerId,
@@ -1198,8 +1322,6 @@ export class Router {
     const label = tr('dispatcher') + (hid === 'agy' ? ' (agy)' : '');
 
     const activity = await this.buildActivity();
-    const cfg = dispatcherCfg(this.cfg, peerId, activity);
-    const finalPrompt = cfg._dynamicContext ? cfg._dynamicContext + prompt : prompt;
     // 前台不立刻回 ack：ACK 由 startProgress 在超时后补，否则像客服工单。
 
     const t0 = Date.now();
@@ -1220,6 +1342,13 @@ export class Router {
             writeDispatchPeer(peerId);
             ensureAgyDispatchWorkspace(this.cfg);
           }
+          // A queued turn may start after a grant was removed or the Sidecar disconnected.
+          const opt = this.cfg.agy?.desktopRelay;
+          const hint = opt?.enabled && Array.isArray(opt.grants) && opt.grants.some(g => g?.peer === peerId)
+            ? '【桌面接续】' + (this.desktop.connected ? '已连接' : '未收到近期连接') +
+              '。按 relay_list_sessions 的 desktopAccess 核对当前授权。\n' : '';
+          const cfg = dispatcherCfg(this.cfg, peerId, activity + hint);
+          const finalPrompt = cfg._dynamicContext ? cfg._dynamicContext + prompt : prompt;
           const st = loadDispatch();
           const epoch = st.epoch || 0;
           const prevId = getDispatchSessionId(st, hid);
@@ -1686,7 +1815,9 @@ export class Router {
         const s = Math.round((Date.now() - t0) / 1000);
         const base = say('progress', { t: fmtDur(s) });
         const act = rec.activities?.length ? tr('activityLine', { activity: rec.activities.join(' → ') }) : '';
-        send(base + act);
+        const review = rec.desktop && !rec.reviewHinted && rec.activities.at(-1) === '等待工具结果';
+        if (review) rec.reviewHinted = true;
+        send(base + act + (review ? tr('desktopReviewHint') : ''));
       };
       tick();
       rec.interval = setInterval(tick, this.cfg.progressRepeatMs ?? 60000);
@@ -1697,6 +1828,7 @@ export class Router {
     if (!p.binding) return tr('notBound');
     const b = p.binding;
     const extras = [];
+    if (b.source === 'desktop') extras.push('Antigravity App');
     if (b.model) extras.push(tr('chosenModel', { model: b.model }));
     if (b.effort) extras.push(tr('chosenEffort', { effort: b.effort }));
     const extraStr = extras.length ? `（${extras.join(' · ')}）` : '';
