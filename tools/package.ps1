@@ -2,11 +2,11 @@
 .SYNOPSIS
   Build, audit, and package a clean YuanRelay Windows release archive (.zip + .sha256).
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -Version v1.0.1
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -Version v1.1.0
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = 'v1.0.1',
+  [string]$Version = 'v1.1.0',
   [string]$OutDir = '',
   [switch]$SkipBuild,
   [switch]$ExcludeNode

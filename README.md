@@ -63,6 +63,14 @@ Relay 仅向 `https://api.deepseek.com/user/balance` 查询余额，不跟随重
 
 转述和发送工作区文件时，请先核对卡片上的目标、路径和操作。转述可回复「确认转述」，文件可回复「确认发送」。两种语言都接受 `confirm` 和 `cancel`。未处理的转述结果超过 30 分钟后不会再插入下一轮前台对话。开机自启时，启动器会在托盘等待，打开主界面时才显示窗口。
 
+## v1.1.0 Antigravity 桌面原生续接与手机审批
+
+- **可选桌面原生续接**：在启动器新增的桌面接入面板中按需启用 Antigravity 桌面 Sidecar 接入并显式授权目标工作区后，可在手机端直接续接正在运行的 Antigravity 桌面原会话；未启用时仍保留原有只读展示与 1 对 1 兄弟分支接力作为兜底。
+- **手机端四位码审批**：当已授权的 Antigravity 桌面会话触发审批请求时，Relay 会向绑定通道推送审批卡片与一次性四位验证码，支持 `/审批` 查看待办，回复 `/y <四位码>`（或 `/批准`、`/approve`）批准，或 `/n <四位码> [原因]`（或 `/拒绝`、`/deny`、`/reject`）拒绝；支持自动切回原会话并恢复最小化窗口。
+- **兼容性与安全边界**：
+  - 手机审批依赖 Windows UI Automation 与当前 Antigravity 桌面控件结构，上游桌面版更新后可能出现兼容性变化；若检测或核验失败，Relay 严格执行**绝不代批**原则，需回到电脑桌面手动处理。
+  - **暂不支持锁屏状态下审批**；短码存在有效期与错误次数限制，防重放且绑定原始发起人。
+
 ## 常用 `/` 指令
 
 以下指令由 Relay 直接解析。
@@ -82,6 +90,7 @@ Relay 仅向 `https://api.deepseek.com/user/balance` 查询余额，不跟随重
 | `/last` / `/last file` | 重发上一轮超长输出 / 以文件发送全文 |
 | `/clean` / `/id` | 清空附件暂存区 / 查看完整会话 ID 与工作目录 |
 | `/balance`（`/余额`） | 查看 DeepSeek 余额和已启用的 Antigravity 额度。需单独登录 `agy` CLI，额度缓存 5 分钟 |
+| `/审批`、`/y <四位码>`、`/n <四位码> [原因]` | 查看或处理 Antigravity 桌面待审批请求（别名 `/批准`、`/approve`、`/拒绝`、`/deny`、`/reject`） |
 | `/notebook`（`/本子`） / `/reset`（`/换页`） | 查看前台记忆 / 给当前前台引擎换一页新会话（本子不丢） |
 
 ---
@@ -136,13 +145,14 @@ Relay 仅向 `https://api.deepseek.com/user/balance` 查询余额，不跟随重
 
 ## 演进路线（Roadmap）
 
-- **v1.0.1** 支持五种工作引擎、四个消息通道和中英文运行时回执。Telegram 保留 Beta。
-- **后续方向** 依次评估可选的原生 API 前台与内置技能、分级权限和文件工具、本地条件提醒与异常告警。当前版本尚未提供这些功能。
+- **v1.1.0** 支持五种工作引擎、四个消息通道、中英文运行时回执，以及可选的 Antigravity 桌面原生续接与手机端四位码审批。Telegram 保留 Beta。
+- **后续方向** 进入以稳定维护为主的阶段，优先解决实际使用中的兼容与可靠性问题；原生 API 前台、分级权限和本地条件告警等方向暂缓，当前版本尚未提供。
 
 ---
 
 ## 许可
 
-- 本仓库代码与 `dispatch/charter.md`：MIT（见 [LICENSE](LICENSE)）
-- 随发行包附带的 `node.exe`：Node.js MIT 及捆绑组件许可（见 [third-party/node-LICENSE](third-party/node-LICENSE)）
+- **v1.1.0 起**，本仓库代码与 `dispatch/charter.md` 采用 **FSL-1.1-MIT**（见 [LICENSE](LICENSE)）：允许内部与商业开发自用，禁止竞品换皮商业分发，每个版本自发布之日起满两年自动转为 MIT。
+- **历史版本（`v1.0.0`–`v1.0.1`）** 永久保留其发布时的 **MIT** 许可。
+- 随发行包附带的 `node.exe`：Node.js MIT 及捆绑组件许可（见 [third-party/node-LICENSE](third-party/node-LICENSE)）。
 - 如需自行重编启动器：运行 `powershell -ExecutionPolicy Bypass -File tools\tray\build.ps1`（需 Windows 自带 `.NET Framework 4.x`，零额外 SDK）。

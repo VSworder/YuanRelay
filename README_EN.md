@@ -69,6 +69,14 @@ Select `EN` or `中文` in the launcher title bar. The next system message uses 
 
 Before confirming a transfer or file upload, check the destination, file path and requested action on the card. Reply `confirm` to proceed or `cancel` to stop. Both commands work in either language. Transfer receipts older than 30 minutes are no longer added to the next dispatcher chat. At Windows sign-in the launcher starts in the tray and waits until you open its window.
 
+## Antigravity Desktop Continuation & Mobile Approval in v1.1.0
+
+- **Opt-in Native Desktop Continuation**: Enable Antigravity Desktop Sidecar integration and grant specific workspaces in the launcher's Desktop panel to continue active Antigravity Desktop sessions directly from mobile. When disabled, read-only listing and 1-to-1 sibling branch handoff remain available as the explicit fallback.
+- **Mobile 4-Digit Approval Cards**: When an authorized Antigravity Desktop session waits on a permission prompt, Relay pushes an approval card with a one-time 4-digit code. Use `/approve <code>` (`/y <code>`) or `/deny <code> [reason]` (`/n <code> [reason]`, `/reject`) to decide remotely, with automatic conversation switching and minimized-window restore.
+- **Compatibility & Safety Boundaries**:
+  - Mobile approval relies on Windows UI Automation and the current Antigravity Desktop control layout; upstream desktop updates may affect compatibility. Whenever identity or UI state cannot be verified safely, Relay **fails closed and never auto-approves** — handle it directly on the desktop instead.
+  - **Lock-screen approval is not supported**. Codes expire automatically, enforce attempt limits, prevent replay, and are bound to the original authorized user.
+
 ## Common `/` Commands
 
 Relay handles these commands directly.
@@ -88,6 +96,7 @@ Relay handles these commands directly.
 | `/last` / `/last file` | Re-send last long output / deliver full output as a file |
 | `/clean` / `/id` | Clear staged attachments / show the full session ID and working directory |
 | `/balance` | Show the DeepSeek balance and Antigravity quota when enabled. Sign in to the `agy` CLI separately. Quota results are cached for five minutes. |
+| `/approve <code>` / `/deny <code> [reason]` | Approve or reject a pending Antigravity Desktop prompt (aliases `/y`, `/n`, `/reject`, `/审批`, `/批准`, `/拒绝`) |
 | `/notebook` / `/reset` | View shared notebook / start a fresh dispatcher page (notebook preserved) |
 
 ---
@@ -133,11 +142,12 @@ Telegram is off by default. Local simulations cover polling, group commands, mes
 
 ## Roadmap
 
-- **v1.0.1** supports five work engines, four messaging channels and bilingual runtime messages. Telegram remains in beta.
-- **Future work under consideration** includes an optional API dispatcher with built-in skills, permission presets and file tools, then local alerts and conditional reminders. These features are outside the current release.
+- **v1.1.0** supports five work engines, four messaging channels, bilingual runtime messages, and opt-in Antigravity Desktop continuation with mobile 4-digit approvals. Telegram remains in beta.
+- **Maintenance focus**: Future work prioritizes stability and compatibility fixes for real daily workflows. Optional API dispatcher, permission presets, and local alerts are deferred and outside the current release.
 
 ## License
 
-- Repository source & `dispatch/charter.md`: MIT ([LICENSE](LICENSE))
-- Bundled `node.exe`: Node.js MIT & bundled licenses ([third-party/node-LICENSE](third-party/node-LICENSE))
+- **From v1.1.0 onward**, repository source & `dispatch/charter.md` are licensed under **FSL-1.1-MIT** ([LICENSE](LICENSE)): free for internal and commercial self-use, prohibits competing commercial distribution, and converts automatically to MIT two years after each version's release date.
+- **Earlier releases (`v1.0.0`–`v1.0.1`)** remain permanently under their original **MIT** license.
+- Bundled `node.exe`: Node.js MIT & bundled licenses ([third-party/node-LICENSE](third-party/node-LICENSE)).
 - Rebuild launcher anytime with zero external SDKs: `powershell -ExecutionPolicy Bypass -File tools\tray\build.ps1` (requires Windows built-in `.NET Framework 4.x`).
