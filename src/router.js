@@ -344,8 +344,17 @@ export class Router {
     if (!text && !attachments.length) return send(tr('emptyMessage'));
 
     // Keep approval queries out of the model, the desktop and unrelated confirmation queues.
-    if (/^\/(?:审批|批准|拒绝|approval|approve|deny|reject)(?:\s|$)/i.test(text)) {
+    if (/^\/(?:审批|批准|拒绝|approval|approve|deny|reject|y|n)(?:\s|$)/i.test(text)) {
       if (attachments.length) return send(tr('commandAttachment'));
+      if (!/^\/(?:审批|approval)$/i.test(text)) {
+        const allow = /^\/(?:批准|approve|y) +(\d{4})$/i.exec(text);
+        const deny = /^\/(?:拒绝|deny|reject|n) +(\d{4})(?: +(.{1,200}))?$/iu.exec(text);
+        const b = p0.binding;
+        if ((!allow && !deny) || !allowedDesktop(this.cfg.agy, peerId, b)) return send(tr('mobileInvalid'));
+        const decision = { code:(allow || deny)[1], action:allow ? 'allow' : 'deny',
+          reason:allow ? '' : (deny[2]?.trim() || '取消') };
+        return send(await this.desktop.review(peerId, b, decision) || tr('mobileInvalid'));
+      }
       return this.cmdDesktopReview(peerId, send);
     }
     if (p0.binding?.source === 'desktop' && !attachments.length &&
@@ -937,11 +946,12 @@ export class Router {
     return send(lines.join('\n'));
   }
 
-  // Read-only navigation. A tool with no result is not proof of an approval prompt.
-  cmdDesktopReview(peerId, send) {
+  async cmdDesktopReview(peerId, send) {
     const b = peer(peerId).binding;
     const access = this.desktop.access(this.cfg.agy, peerId, b);
     if (!access?.authorized) return send(tr('desktopReviewUnavailable'));
+    const card = await this.desktop.review?.(peerId, b);
+    if (card && peer(peerId).binding === b && allowedDesktop(this.cfg.agy, peerId, b)) return send(card);
     const run = this.runsFor(peerId).find(r => r.desktop && r.key === 'agy:' + b.id);
     const stage = run?.activities.at(-1);
     const label = tr('desktopReviewScope', { project: shortPath(b.cwd), id: shortId(b.id) });
@@ -1150,7 +1160,8 @@ export class Router {
           out = '没有待核对的桌面投递。';
           return;
         }
-        await this.desktop.run(this.cfg.agy, peerId, item, text, active, { messageId, activity, deliver });
+        await this.desktop.run(this.cfg.agy, peerId, item, text, active, { messageId, activity, deliver,
+          notify: message => { rec.reviewHinted = true; return notify(message); } });
       }, this.cfg.maxQueue || 3);
     } catch (e) {
       out = e.code === 'queue-full' ? '桌面会话队列已满，未发送。' :

@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { DATA_DIR } from './config.js';
 import { isPrivatePeer } from './adapters/common.js';
 import { desktopWorkspace } from './harnesses/agy.js';
+import { MobileReview, waiting } from './agy-card.js';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const fail = message => { throw new Error(message); };
@@ -203,7 +204,11 @@ function inspectTurn(base, textHash) {
   }
   if (background.size) return { stage: '等待后台工具完成' };
   if (final) return { stage: '核对最终答复', reply: final.content, step: final.step_index };
-  return { stage: pending ? '等待工具结果' : '模型处理中' };
+  const last = rest.at(-1);
+  const call = pending === 1 && last?.type === 'PLANNER_RESPONSE' && last.tool_calls?.length === 1 &&
+    last.tool_calls[0].name === 'run_command' ? last.tool_calls[0] : null;
+  return { stage: pending ? '等待工具结果' : '模型处理中',
+    review: call ? { step:last.step_index + 1, user:first.step_index, args:call.args } : null };
 }
 
 const questionHash = text => digest('<USER_REQUEST>\n' + normalize(text) + '\n</USER_REQUEST>');
@@ -274,6 +279,15 @@ export function verified(token, value, mac) {
 export class DesktopBridge {
   jobs = new Map();
   seen = new Map();
+
+  async review(peerId, item, decision) {
+    const jobs = [...this.jobs.values()].filter(j => j.task.peerId === peerId &&
+      j.task.item.id === item?.id && j.sent && j.active() && !j.error && j.review);
+    if (jobs.length !== 1) return;
+    const review = jobs[0].review;
+    if (decision) return review.decide(decision.code, decision.action, decision.reason);
+    if (review.step != null) return review.poll(review.step, true);
+  }
 
   get connected() {
     return Date.now() - (this.lastPoll || 0) < 10000;
@@ -391,6 +405,22 @@ export class DesktopBridge {
       try { job.base = snapshot(cfg, item.id); }
       catch { fail('桌面上轮未结束或记录不可读，请先在桌面核对。'); }
       this.jobs.set(requestId, job);
+      if (options.notify) job.review = new MobileReview({
+        id:item.id, notify:options.notify,
+        read:() => {
+          if (!job.sent || !valid() || job.error || this.jobs.get(requestId) !== job) return;
+          const call = checkedTurn(job.base, hash).review;
+          if (!call) return;
+          const command = JSON.parse(call.args.CommandLine);
+          const cwd = call.args.Cwd == null ? item.cwd : JSON.parse(call.args.Cwd);
+          // Never abbreviate, hide extra lines or approve a different working directory.
+          if (typeof command !== 'string' || !command.trim() || command !== command.trim() ||
+              command.length > 600 || /[\p{C}\p{Zl}\p{Zp}`]|\[CQ:/u.test(command) ||
+              !sameDir(cwd,item.cwd) || cwd.length > 260 || /[\p{C}`]/u.test(cwd)) fail('unsupported card');
+          const db = cfg.desktopSummaryDb ?? path.resolve(job.base.file, '../../../../..', 'conversation_summaries.db');
+          if (waiting(db,item,{...call,command})) return {step:call.step, command, cwd};
+        }
+      });
       report({ stage: '等待桌面领取' });
       while (valid()) {
         if (job.error) fail(job.error);
@@ -398,6 +428,10 @@ export class DesktopBridge {
         if (job.claimed && !job.sent) report({ stage: '等待投递回执' });
         if (job.claimed && (job.sent || Date.now() > job.deadline + 18000)) {
           const info = checkedTurn(job.base, hash);
+          if (job.review && job.sent) {
+            job.review.update(info.review?.step);
+            if (info.review) void job.review.poll(info.review.step);
+          }
           if (!job.sent && info.empty && Date.now() > job.deadline + 25000)
             fail('未收到投递回执。');
           report(info);
@@ -428,6 +462,7 @@ export class DesktopBridge {
       }
       throw e;
     } finally {
+      if (job.review) await job.review.close();
       this.jobs.delete(requestId);
       if (job.rejected) fs.unlinkSync(lock);
     }

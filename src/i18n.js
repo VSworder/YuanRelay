@@ -118,7 +118,18 @@ const messages = {
   unbound: ["已解绑。", "Unbound."],
   listFirst: ["先 /h <harness> 看列表，再 /u 序号。", "Send /h <engine> first, then /u <number>."],
   badIndex: ["序号超出范围（1–{count}）。", "Pick a number from 1 to {count}."],
-  helpApproval: ["/审批             查看桌面任务和手机核对入口", "/approval          Check desktop task and review options"],
+  helpApproval: ["/审批             查看原会话审批，/y 四位码 批准一次，/n 四位码 拒绝（可附理由）", "/approval          Review a desktop request. Use /y CODE or /n CODE [reason] with the four-digit code."],
+  mobileCard: [
+    "反重力 · 命令审批 · {id} · 第 {step} 步\n工作区 {cwd}\n命令\n```\n{command}\n```\n核对命令后回复，剩余 {seconds} 秒。\n批准一次  /y {code}\n拒绝  /n {code}\n拒绝默认「取消」，可在码后加空格和理由。输错三次或过期后发 /审批 换码。",
+    "Antigravity · Command review · {id} · Step {step}\nWorkspace {cwd}\nCommand\n```\n{command}\n```\nCheck the command. {seconds}s left.\nAllow once  /y {code}\nDeny  /n {code}\nAdd a reason after the code or use the default 取消 (Cancel). Use /approval after expiry or three wrong codes."
+  ],
+  mobileManual: ["无法安全定位或核对审批卡，未提交。请确认反重力已打开、侧栏有目标会话，停止操作窗口后发 /审批 重试。仍失败请在桌面处理。", "Cannot locate or verify the prompt. Nothing submitted. Keep Antigravity open with the conversation in the sidebar. Stop interacting with the window and use /approval, or review on desktop."],
+  mobileInvalid: ["未提交。发 /审批 查看当前卡片，回复 /y 四位码 或 /n 四位码。", "Not submitted. Use /approval to check the card, then /y CODE or /n CODE."],
+  mobileWrong: ["短码不匹配，还能试 {left} 次。", "Wrong code. Attempts remaining: {left}."],
+  mobileExpired: ["短码已输错三次，未提交。请发 /审批 获取新码。", "Three incorrect codes. Nothing submitted. Use /approval for a new code."],
+  mobileAllowed: ["已提交「仅允许本次」，执行结果以原会话回传为准。", "Submitted Allow once. Await the original conversation result."],
+  mobileDenied: ["已提交拒绝，等待原会话回传。", "Submitted denial. Await the original conversation result."],
+  mobileUnknown: ["未能确认提交结果，短码已作废。请在原会话核对，若仍有卡请手动处理。此步骤不会再发码或重试。", "Submission unconfirmed. Code consumed. Check the original conversation and handle any remaining prompt there. No new code or retry for this step."],
   desktopReviewScope: ["Antigravity · {project} · {id}\n", "Antigravity · {project} · {id}\n"],
   desktopReviewUnavailable: ["当前未绑定获授权的桌面原会话。可用 /h agy 查找 [App]，再用 /u 序号绑定。此处不能代批。", "No authorized desktop session bound. Find [App] with /h agy and bind with /u N. Chat cannot approve requests."],
   desktopReviewIdle: ["小渊没有跟踪中的任务。若电脑另有审批，请在原会话核对。", "No task tracked by Relay. Check the original session for other requests."],
@@ -127,8 +138,8 @@ const messages = {
   desktopReviewUnknown: ["暂未确认审批状态。用 /s 核对进度，勿重发。", "Approval state unknown. Check /s before retrying."],
   desktopReviewHint: ["\n工具可能仍在执行。若需核对桌面审批，发 /审批。", "\nThe tool may still be running. Use /approval to check review options."],
   desktopReviewWhere: [
-    "\n请在电脑原会话核对。若已开启官方远程控制，手机可打开 https://antigravity.google.com/ 选择这台电脑和原会话。只在原生审批卡上决定，聊天回复不会代批。",
-    "\nCheck the original conversation on your computer. If Remote Control is enabled, open https://antigravity.google.com/ on your phone and select this computer and conversation. Decide on the native prompt only. Chat cannot approve."
+    "\n当前没有可操作的短码。确认有命令审批后，小渊会尝试自动切换到原会话。可发 /审批 再查。",
+    "\nNo actionable code. Relay will try to open the original conversation for a verified command prompt. Use /approval to check again."
   ],
   desktopRevoked: ["当前原会话未获授权，无法发送。用 /u 0 解绑，或在启动器核对授权。", "Desktop access unavailable. Unbind with /u 0 or check launcher access."],
   desktopFullId: ["请从最新会话列表取完整 ID 绑定桌面原会话。", "Use the full desktop ID from the latest session list."],
